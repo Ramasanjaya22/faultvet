@@ -1,0 +1,22 @@
+Traceback (most recent call last):
+  File [35m"/home/jdoe/work/acme-api/app/during.py"[0m, line [35m4[0m, in [35m<module>[0m
+    [31mjson.loads[0m[1;31m("{bad")[0m
+    [31m~~~~~~~~~~[0m[1;31m^^^^^^^^[0m
+  File [35m"/home/jdoe/.local/share/uv/python/cpython-3.14-linux-x86_64-gnu/lib/python3.14/json/__init__.py"[0m, line [35m346[0m, in [35mloads[0m
+    return [31m_default_decoder.decode[0m[1;31m(s)[0m
+           [31m~~~~~~~~~~~~~~~~~~~~~~~[0m[1;31m^^^[0m
+  File [35m"/home/jdoe/.local/share/uv/python/cpython-3.14-linux-x86_64-gnu/lib/python3.14/json/decoder.py"[0m, line [35m345[0m, in [35mdecode[0m
+    obj, end = [31mself.raw_decode[0m[1;31m(s, idx=_w(s, 0).end())[0m
+               [31m~~~~~~~~~~~~~~~[0m[1;31m^^^^^^^^^^^^^^^^^^^^^^^[0m
+  File [35m"/home/jdoe/.local/share/uv/python/cpython-3.14-linux-x86_64-gnu/lib/python3.14/json/decoder.py"[0m, line [35m361[0m, in [35mraw_decode[0m
+    obj, end = [31mself.scan_once[0m[1;31m(s, idx)[0m
+               [31m~~~~~~~~~~~~~~[0m[1;31m^^^^^^^^[0m
+[1;35mjson.decoder.JSONDecodeError[0m: [35mExpecting property name enclosed in double quotes: line 1 column 2 (char 1)[0m
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File [35m"/home/jdoe/work/acme-api/app/during.py"[0m, line [35m6[0m, in [35m<module>[0m
+    [31mint[0m[1;31m("nope")[0m
+    [31m~~~[0m[1;31m^^^^^^^^[0m
+[1;35mValueError[0m: [35minvalid literal for int() with base 10: 'nope'[0m

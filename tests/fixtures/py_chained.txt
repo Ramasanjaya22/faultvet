@@ -1,0 +1,100 @@
+Traceback (most recent call last):
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/urllib3/connection.py"[0m, line [35m252[0m, in [35m_new_conn[0m
+    sock = connection.create_connection(
+        (self._dns_host, self.port),
+    ...<2 lines>...
+        socket_options=self.socket_options,
+    )
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/urllib3/util/connection.py"[0m, line [35m85[0m, in [35mcreate_connection[0m
+    raise err
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/urllib3/util/connection.py"[0m, line [35m73[0m, in [35mcreate_connection[0m
+    [31msock.connect[0m[1;31m(sa)[0m
+    [31m~~~~~~~~~~~~[0m[1;31m^^^^[0m
+[1;35mConnectionRefusedError[0m: [35m[Errno 111] Connection refused[0m
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/urllib3/connectionpool.py"[0m, line [35m783[0m, in [35murlopen[0m
+    response = self._make_request(
+        conn,
+    ...<10 lines>...
+        **response_kw,
+    )
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/urllib3/connectionpool.py"[0m, line [35m499[0m, in [35m_make_request[0m
+    [31mconn.request[0m[1;31m([0m
+    [31m~~~~~~~~~~~~[0m[1;31m^[0m
+        [1;31mmethod,[0m
+        [1;31m^^^^^^^[0m
+    ...<6 lines>...
+        [1;31menforce_content_length=enforce_content_length,[0m
+        [1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+    [1;31m)[0m
+    [1;31m^[0m
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/urllib3/connection.py"[0m, line [35m593[0m, in [35mrequest[0m
+    [31mself.endheaders[0m[1;31m()[0m
+    [31m~~~~~~~~~~~~~~~[0m[1;31m^^[0m
+  File [35m"/home/jdoe/.local/share/uv/python/cpython-3.14-linux-x86_64-gnu/lib/python3.14/http/client.py"[0m, line [35m1333[0m, in [35mendheaders[0m
+    [31mself._send_output[0m[1;31m(message_body, encode_chunked=encode_chunked)[0m
+    [31m~~~~~~~~~~~~~~~~~[0m[1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  File [35m"/home/jdoe/.local/share/uv/python/cpython-3.14-linux-x86_64-gnu/lib/python3.14/http/client.py"[0m, line [35m1093[0m, in [35m_send_output[0m
+    [31mself.send[0m[1;31m(msg)[0m
+    [31m~~~~~~~~~[0m[1;31m^^^^^[0m
+  File [35m"/home/jdoe/.local/share/uv/python/cpython-3.14-linux-x86_64-gnu/lib/python3.14/http/client.py"[0m, line [35m1037[0m, in [35msend[0m
+    [31mself.connect[0m[1;31m()[0m
+    [31m~~~~~~~~~~~~[0m[1;31m^^[0m
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/urllib3/connection.py"[0m, line [35m411[0m, in [35mconnect[0m
+    self.sock = [31mself._new_conn[0m[1;31m()[0m
+                [31m~~~~~~~~~~~~~~[0m[1;31m^^[0m
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/urllib3/connection.py"[0m, line [35m267[0m, in [35m_new_conn[0m
+    raise NewConnectionError(
+        self, f"Failed to establish a new connection: {e}"
+    ) from e
+[1;35murllib3.exceptions.NewConnectionError[0m: [35mHTTPConnection(host='127.0.0.1', port=1): Failed to establish a new connection: [Errno 111] Connection refused[0m
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/requests/adapters.py"[0m, line [35m696[0m, in [35msend[0m
+    resp = conn.urlopen(
+        method=request.method,
+    ...<9 lines>...
+        chunked=chunked,
+    )
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/urllib3/connectionpool.py"[0m, line [35m837[0m, in [35murlopen[0m
+    retries = retries.increment(
+        method, url, error=new_e, _pool=self, _stacktrace=sys.exc_info()[2]
+    )
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/urllib3/util/retry.py"[0m, line [35m564[0m, in [35mincrement[0m
+    [1;31mraise MaxRetryError(_pool, url, reason) from reason[0m  # type: ignore[arg-type]
+    [1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[1;35murllib3.exceptions.MaxRetryError[0m: [35mHTTPConnectionPool(host='127.0.0.1', port=1): Max retries exceeded with url: /api (Caused by NewConnectionError("HTTPConnection(host='127.0.0.1', port=1): Failed to establish a new connection: [Errno 111] Connection refused"))[0m
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File [35m"/home/jdoe/work/acme-api/app/chained.py"[0m, line [35m10[0m, in [35msync[0m
+    [31mrequests.get[0m[1;31m("http://127.0.0.1:1/api", timeout=2)[0m
+    [31m~~~~~~~~~~~~[0m[1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/requests/api.py"[0m, line [35m87[0m, in [35mget[0m
+    return request("get", url, params=params, **kwargs)
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/requests/api.py"[0m, line [35m71[0m, in [35mrequest[0m
+    return [31msession.request[0m[1;31m(method=method, url=url, **kwargs)[0m
+           [31m~~~~~~~~~~~~~~~[0m[1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/requests/sessions.py"[0m, line [35m651[0m, in [35mrequest[0m
+    resp = self.send(prep, **send_kwargs)
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/requests/sessions.py"[0m, line [35m784[0m, in [35msend[0m
+    r = adapter.send(request, **kwargs)
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/requests/adapters.py"[0m, line [35m729[0m, in [35msend[0m
+    raise ConnectionError(e, request=request)
+[1;35mrequests.exceptions.ConnectionError[0m: [35mHTTPConnectionPool(host='127.0.0.1', port=1): Max retries exceeded with url: /api (Caused by NewConnectionError("HTTPConnection(host='127.0.0.1', port=1): Failed to establish a new connection: [Errno 111] Connection refused"))[0m
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File [35m"/home/jdoe/work/acme-api/app/chained.py"[0m, line [35m15[0m, in [35m<module>[0m
+    [31msync[0m[1;31m()[0m
+    [31m~~~~[0m[1;31m^^[0m
+  File [35m"/home/jdoe/work/acme-api/app/chained.py"[0m, line [35m12[0m, in [35msync[0m
+    raise SyncError("sync failed for host db01.corp") from exc
+[1;35mSyncError[0m: [35msync failed for host db01.corp[0m

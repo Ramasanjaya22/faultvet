@@ -1,0 +1,207 @@
+//! Real colored stderr from Node, Bun, tsc, Vite, Next.js, esbuild and webpack.
+//! Fixtures are tool output with user names and paths replaced by fake ones.
+
+use faultvet::distill::{distill, ErrorSignature, LangHint, Language};
+use faultvet::scrub::Scrubber;
+use faultvet::{ansi, search};
+
+macro_rules! fixture {
+    ($name:literal) => {
+        signature(include_str!(concat!("fixtures/", $name, ".txt")))
+    };
+}
+
+fn signature(raw: &str) -> ErrorSignature {
+    let (scrubbed, _) = Scrubber::new().scrub(&ansi::strip(raw));
+    distill(&scrubbed, LangHint::Auto)
+}
+
+fn packages(signature: &ErrorSignature) -> Vec<&str> {
+    signature
+        .upstream_targets
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect()
+}
+
+#[track_caller]
+fn assert_signature(s: &ErrorSignature, code: Option<&str>, message: &str, pkgs: &[&str]) {
+    assert_eq!(s.language, Language::JsTs);
+    assert_eq!(s.error_code.as_deref(), code, "{s:?}");
+    assert!(s.core_message.contains(message), "{s:?}");
+    assert_eq!(packages(s), pkgs, "{s:?}");
+    assert!(s.core_message.chars().count() <= 180);
+    assert!(s.symbols.len() <= 3);
+}
+
+#[test]
+fn node_missing_package() {
+    let s = fixture!("node_missing");
+    assert_signature(
+        &s,
+        Some("ERR_MODULE_NOT_FOUND"),
+        "Cannot find package 'zod'",
+        &["zod"],
+    );
+    assert!(s.env_signal.runtime.as_deref().unwrap().starts_with("node "));
+}
+
+#[test]
+fn node_unexported_subpath() {
+    assert_signature(
+        &fixture!("node_subpath"),
+        Some("ERR_PACKAGE_PATH_NOT_EXPORTED"),
+        "Package subpath './jsx-dev-runtime/nope' is not defined",
+        &["react"],
+    );
+}
+
+#[test]
+fn react_child_error_under_node_and_bun() {
+    for (s, runtime) in [
+        (fixture!("node_react_child"), "node "),
+        (fixture!("bun_react_child"), "bun "),
+    ] {
+        assert_signature(
+            &s,
+            None,
+            "Objects are not valid as a React child",
+            &["react-dom"],
+        );
+        assert!(s.env_signal.runtime.as_deref().unwrap().starts_with(runtime));
+    }
+}
+
+#[test]
+fn bun_missing_package() {
+    let s = fixture!("bun_missing");
+    assert_signature(
+        &s,
+        Some("MODULE_NOT_FOUND"),
+        "Cannot find package 'zod'",
+        &["zod"],
+    );
+    assert!(s.env_signal.runtime.as_deref().unwrap().starts_with("bun "));
+}
+
+#[test]
+fn tsc_type_error_names_no_package() {
+    let s = fixture!("tsc");
+    assert_signature(&s, Some("TS2345"), "not assignable to parameter", &[]);
+    assert_eq!(s.symbols, ["SetStateAction"]);
+}
+
+#[test]
+fn tsc_plain_output() {
+    let s = fixture!("tsc_plain");
+    assert_eq!(s.language, Language::JsTs);
+    assert!(s.error_code.as_deref().unwrap().starts_with("TS"), "{s:?}");
+}
+
+#[test]
+fn vite_unresolved_import() {
+    assert_signature(
+        &fixture!("vite_resolve"),
+        Some("MODULE_NOT_FOUND"),
+        "failed to resolve import \"axios\"",
+        &["axios"],
+    );
+}
+
+#[test]
+fn vite_missing_export() {
+    let s = fixture!("vite_export");
+    assert_signature(
+        &s,
+        Some("MISSING_EXPORT"),
+        "\"hydrateIds\" is not exported by",
+        &["nanoid"],
+    );
+    assert_eq!(s.symbols, ["hydrateIds"]);
+}
+
+#[test]
+fn next_missing_module() {
+    assert_signature(
+        &fixture!("next_missing"),
+        Some("MODULE_NOT_FOUND"),
+        "Can't resolve 'dayjs'",
+        &["dayjs"],
+    );
+}
+
+#[test]
+fn next_client_component() {
+    let s = fixture!("next_client");
+    assert_signature(&s, None, "needs `useState`", &["next"]);
+    assert_eq!(s.symbols, ["useState"]);
+}
+
+#[test]
+fn esbuild_unresolved_import() {
+    assert_signature(
+        &fixture!("esbuild"),
+        Some("MODULE_NOT_FOUND"),
+        "Could not resolve \"axios\"",
+        &["axios"],
+    );
+}
+
+#[test]
+fn webpack_resolver_trace_is_not_a_package_list() {
+    assert_signature(
+        &fixture!("webpack"),
+        Some("MODULE_NOT_FOUND"),
+        "Can't resolve 'axios'",
+        &["axios"],
+    );
+}
+
+#[test]
+fn hydration_error() {
+    let s = signature(
+        "Error: Hydration failed because the server rendered HTML didn't match the client.\n\
+         \x20   at throwOnHydrationMismatch (/home/jdoe/app/node_modules/react-dom/cjs/react-dom-client.development.js:5:11)\n",
+    );
+    assert_signature(&s, None, "Hydration failed", &["react-dom"]);
+}
+
+#[test]
+fn require_of_es_module() {
+    let s = signature(
+        "Error [ERR_REQUIRE_ESM]: require() of ES Module /home/jdoe/app/node_modules/chalk/source/index.js from /home/jdoe/app/build.js not supported.\n\
+         \x20   at Object.<anonymous> (/home/jdoe/app/build.js:3:15) {\n  code: 'ERR_REQUIRE_ESM'\n}\n",
+    );
+    assert_signature(&s, Some("ERR_REQUIRE_ESM"), "require() of ES Module", &["chalk"]);
+}
+
+#[test]
+fn scoped_packages_and_runtime_frames() {
+    let s = signature(
+        "TypeError: fetch failed\n\
+         \x20   at node:internal/deps/undici/undici:13510:13\n\
+         \x20   at async_hooks (node:async_hooks:91:14)\n\
+         \x20   at query (/home/jdoe/app/node_modules/.pnpm/@acme+db@1.0.0/node_modules/@scope/client/dist/index.js:9:3)\n",
+    );
+    assert_signature(&s, Some("TypeError"), "fetch failed", &["@scope/client"]);
+}
+
+#[test]
+fn every_fixture_yields_three_clean_queries() {
+    let scrubber = Scrubber::new();
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let s = signature(&std::fs::read_to_string(&path).unwrap());
+        let queries = search::plan_queries(&s, &[], &scrubber);
+        assert_eq!(queries.len(), 3);
+        for q in queries {
+            assert!(!q.query.is_empty(), "{path:?}");
+            assert!(q.query.chars().count() <= 400);
+            // `urllib3<1.0` is a real version bound; placeholders must be gone.
+            for leak in ["jdoe", "/home/", "<LOCAL", "<SECRET", "<INTERNAL", "<PRIVATE", "://", "acme"] {
+                assert!(!q.query.contains(leak), "{path:?}: {}", q.query);
+            }
+        }
+    }
+}

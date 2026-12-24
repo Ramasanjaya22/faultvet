@@ -1,0 +1,43 @@
+assets by status 224 bytes [1m[32m[cached][39m[22m 1 asset
+[1m./src/unresolved.js[39m[22m 43 bytes [1m[33m[built][39m[22m [1m[33m[code generated][39m[22m
+
+[1m[31mERROR[39m[22m[ERR_WEBPACK_MODULE_NOT_FOUND] in [1m./src/unresolved.js[39m[22m [1m[32m1:0-26[39m[22m
+[1mModule [1m[31mnot found[39m[22m[1m: [1m[31mError[39m[22m[1m: Can't resolve 'axios' in '/home/jdoe/work/acme-shop/src'[39m[22m
+resolve 'axios' in '/home/jdoe/work/acme-shop/src'
+  Parsed request is a module
+  using description file: /home/jdoe/work/acme-shop/package.json (relative path: ./src)
+    Field 'browser' doesn't contain a valid alias configuration
+    resolve as module
+[1m[31m      /home/jdoe/work/acme-shop/src/node_modules doesn't exist[39m[22m or is not a directory
+      looking for modules in /home/jdoe/work/acme-shop/node_modules
+        single file module
+          using description file: /home/jdoe/work/acme-shop/package.json (relative path: ./node_modules/axios)
+            no extension
+              Field 'browser' doesn't contain a valid alias configuration
+[1m[31m              /home/jdoe/work/acme-shop/node_modules/axios doesn't exist[39m[22m
+            .ts
+              Field 'browser' doesn't contain a valid alias configuration
+[1m[31m              /home/jdoe/work/acme-shop/node_modules/axios.ts doesn't exist[39m[22m
+            .js
+              Field 'browser' doesn't contain a valid alias configuration
+[1m[31m              /home/jdoe/work/acme-shop/node_modules/axios.js doesn't exist[39m[22m
+            .json
+              Field 'browser' doesn't contain a valid alias configuration
+[1m[31m              /home/jdoe/work/acme-shop/node_modules/axios.json doesn't exist[39m[22m
+            .wasm
+              Field 'browser' doesn't contain a valid alias configuration
+[1m[31m              /home/jdoe/work/acme-shop/node_modules/axios.wasm doesn't exist[39m[22m
+            .html
+              Field 'browser' doesn't contain a valid alias configuration
+[1m[31m              /home/jdoe/work/acme-shop/node_modules/axios.html doesn't exist[39m[22m
+            .css
+              Field 'browser' doesn't contain a valid alias configuration
+[1m[31m              /home/jdoe/work/acme-shop/node_modules/axios.css doesn't exist[39m[22m
+[1m[31m        /home/jdoe/work/acme-shop/node_modules/axios doesn't exist[39m[22m
+[1m[31m      /home/jdoe/work/node_modules doesn't exist[39m[22m or is not a directory
+[1m[31m      /home/jdoe/tmp/node_modules doesn't exist[39m[22m or is not a directory
+[1m[31m      /tmp/acme-ci/node_modules doesn't exist[39m[22m or is not a directory
+[1m[31m      /tmp/node_modules doesn't exist[39m[22m or is not a directory
+[1m[31m      /node_modules doesn't exist[39m[22m or is not a directory
+
+webpack 5.114.3 compiled with [1m[31m1 error[39m[22m in 390 ms

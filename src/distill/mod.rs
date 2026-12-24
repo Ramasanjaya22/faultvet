@@ -1,0 +1,250 @@
+//! Turns scrubbed stderr into an [`ErrorSignature`].
+//!
+//! Distillers only ever receive scrubbed text, so everything they extract is
+//! safe to put in a query.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde::Serialize;
+
+pub mod python;
+pub mod ts;
+pub mod version;
+
+/// Longest error headline kept.
+pub const MAX_MESSAGE_CHARS: usize = 180;
+pub const MAX_SYMBOLS: usize = 3;
+pub const MAX_TARGETS: usize = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Language {
+    JsTs,
+    Python,
+    Unknown,
+}
+
+/// Caller preference; `Auto` detects from the log.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LangHint {
+    #[default]
+    Auto,
+    Ts,
+    Python,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VersionSource {
+    /// Read from the installed package.
+    Installed,
+    /// The constraint written in the project manifest.
+    Declared,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TargetLib {
+    pub name: String,
+    pub version: Option<String>,
+    pub version_source: Option<VersionSource>,
+}
+
+impl TargetLib {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            version: None,
+            version_source: None,
+        }
+    }
+
+    /// `name@1.2.3` when installed, `name ^1 (declared)` from a manifest.
+    pub fn label(&self) -> String {
+        match (&self.version, self.version_source) {
+            (Some(v), Some(VersionSource::Declared)) => format!("{} {v} (declared)", self.name),
+            (Some(v), _) => format!("{}@{v}", self.name),
+            (None, _) => self.name.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EnvSignal {
+    pub os: String,
+    pub arch: String,
+    pub runtime: Option<String>,
+}
+
+impl EnvSignal {
+    fn current(runtime: Option<String>) -> Self {
+        Self {
+            os: std::env::consts::OS.into(),
+            arch: std::env::consts::ARCH.into(),
+            runtime,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ErrorSignature {
+    pub language: Language,
+    /// `TS2345`, `ERR_MODULE_NOT_FOUND`, `ModuleNotFoundError`, ...
+    pub error_code: Option<String>,
+    pub core_message: String,
+    /// The first exception of a chain, when it differs from the final one.
+    pub root_cause: Option<String>,
+    pub symbols: Vec<String>,
+    pub upstream_targets: Vec<TargetLib>,
+    pub env_signal: EnvSignal,
+}
+
+/// What a language distiller extracts; `distill` normalises and bounds it.
+#[derive(Debug, Default)]
+pub struct Distilled {
+    pub error_code: Option<String>,
+    pub message: String,
+    pub root_cause: Option<String>,
+    pub symbols: Vec<String>,
+    pub packages: Vec<String>,
+    pub runtime: Option<String>,
+}
+
+pub trait LogDistiller: Sync {
+    fn language(&self) -> Language;
+    /// `log` is ANSI-free and scrubbed.
+    fn distill(&self, log: &str) -> Distilled;
+}
+
+/// Picks a language from the markers in the log.
+pub fn detect(log: &str) -> Language {
+    static PYTHON: LazyLock<Vec<(Regex, u32)>> = LazyLock::new(|| {
+        weighted(&[
+            (r"Traceback \(most recent call last\)", 10),
+            (r#"(?m)^\s*File "[^"\n]+", line \d+"#, 6),
+            (r"site-packages/|dist-packages/", 5),
+            (r"No solution found when resolving dependencies", 10),
+            (r"ResolutionImpossible|Could not find a version that satisfies|metadata-generation-failed", 10),
+            (r"externally-managed-environment|ERROR: Cannot install ", 8),
+            (r"(?m)^E\s+\w*(?:Error|Exception)\b", 4),
+            (r"\b(?:ModuleNotFoundError|ImportError|KeyError|ValueError|AttributeError|IndentationError)\b", 4),
+            (r"\bpytest\b|\bpip\b|\buv\b|\.py\b", 2),
+        ])
+    });
+    static JSTS: LazyLock<Vec<(Regex, u32)>> = LazyLock::new(|| {
+        weighted(&[
+            (r"\bTS\d{4}\b", 10),
+            (r"node_modules/", 5),
+            (r"(?m)^\s+at .+(?::\d+:\d+\)?|\(native\))", 6),
+            (r"node:internal|node:async_hooks|bun:main|Node\.js v\d|Bun v\d", 8),
+            (r"\bERR_[A-Z_]+\b", 6),
+            (r"\[vite\]|\bvite v\d|Rollup|\besbuild\b|\[ERROR\]|webpack|Next\.js|next build|Turbopack|Failed to compile", 6),
+            (r"Module not found|Cannot find (?:module|package)", 4),
+            (r"\.(?:tsx?|jsx?|mjs|cjs)\b", 2),
+        ])
+    });
+    let score = |set: &[(Regex, u32)]| -> u32 {
+        set.iter()
+            .filter(|(re, _)| re.is_match(log))
+            .map(|(_, w)| w)
+            .sum()
+    };
+    let (python, jsts) = (score(&PYTHON), score(&JSTS));
+    if python == 0 && jsts == 0 {
+        Language::Unknown
+    } else if python > jsts {
+        Language::Python
+    } else {
+        Language::JsTs
+    }
+}
+
+fn weighted(patterns: &[(&str, u32)]) -> Vec<(Regex, u32)> {
+    patterns
+        .iter()
+        .map(|(p, w)| (Regex::new(p).expect("detect regex"), *w))
+        .collect()
+}
+
+/// Distills `log`, which must already be ANSI-free and scrubbed.
+pub fn distill(log: &str, hint: LangHint) -> ErrorSignature {
+    let language = match hint {
+        LangHint::Auto => detect(log),
+        LangHint::Ts => Language::JsTs,
+        LangHint::Python => Language::Python,
+    };
+    let found = match language {
+        Language::Python => python::PythonDistiller.distill(log),
+        Language::JsTs => ts::TsDistiller.distill(log),
+        Language::Unknown => generic(log),
+    };
+
+    let mut symbols: Vec<String> = Vec::new();
+    for symbol in found.symbols {
+        if symbols.len() < MAX_SYMBOLS && !symbol.is_empty() && !symbols.contains(&symbol) {
+            symbols.push(symbol);
+        }
+    }
+    let mut targets: Vec<TargetLib> = Vec::new();
+    for name in found.packages {
+        if targets.len() < MAX_TARGETS && !targets.iter().any(|t| t.name == name) {
+            targets.push(TargetLib::new(name));
+        }
+    }
+    let message = headline(&found.message);
+    ErrorSignature {
+        language,
+        error_code: found.error_code,
+        root_cause: found
+            .root_cause
+            .map(|r| headline(&r))
+            .filter(|r| !r.is_empty() && *r != message),
+        core_message: message,
+        symbols,
+        upstream_targets: targets,
+        env_signal: EnvSignal::current(found.runtime),
+    }
+}
+
+/// Fallback for logs neither distiller recognises.
+fn generic(log: &str) -> Distilled {
+    let lines = || log.lines().map(str::trim).filter(|l| !l.is_empty());
+    let message = lines()
+        .rfind(|l| {
+            let l = l.to_ascii_lowercase();
+            ["error", "fatal", "panic", "failed", "exception"]
+                .iter()
+                .any(|w| l.contains(w))
+        })
+        .or_else(|| lines().next_back())
+        .unwrap_or("");
+    Distilled {
+        message: message.to_string(),
+        ..Distilled::default()
+    }
+}
+
+/// One line, without location noise, at most [`MAX_MESSAGE_CHARS`] long.
+pub fn headline(message: &str) -> String {
+    // `imported from <LOCAL_PATH>` and friends say nothing once scrubbed.
+    static TRAILING_PATH: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?i)[ \t]+(?:imported from|imported by|required from|from|in|at)[ \t]+["'`]?<LOCAL_PATH>(?:/[^\s"'`]*)?["'`]?(?::\d+)*\.?"#,
+        )
+        .expect("trailing path regex")
+    });
+    let joined = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cleaned = TRAILING_PATH.replace_all(&joined, "");
+    truncate_chars(cleaned.trim().trim_end_matches([':', ';', ',']), MAX_MESSAGE_CHARS)
+}
+
+/// Cuts on a character boundary and marks the cut, staying within `max`.
+pub fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    if max > 0 {
+        out.push('…');
+    }
+    out
+}

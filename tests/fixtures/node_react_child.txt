@@ -1,0 +1,17 @@
+/home/jdoe/work/acme-shop/node_modules/react-dom/cjs/react-dom-server-legacy.node.development.js:6829
+          throw Error(
+                ^
+
+Error: Objects are not valid as a React child (found: object with keys {id, label}). If you meant to render a collection of children, use an array instead.
+    at retryNode [90m(/home/jdoe/work/acme-shop/[39mnode_modules/[4mreact-dom[24m/cjs/react-dom-server-legacy.node.development.js:6829:17[90m)[39m
+    at renderNodeDestructive [90m(/home/jdoe/work/acme-shop/[39mnode_modules/[4mreact-dom[24m/cjs/react-dom-server-legacy.node.development.js:6717:11[90m)[39m
+    at renderNode [90m(/home/jdoe/work/acme-shop/[39mnode_modules/[4mreact-dom[24m/cjs/react-dom-server-legacy.node.development.js:7268:18[90m)[39m
+    at renderElement [90m(/home/jdoe/work/acme-shop/[39mnode_modules/[4mreact-dom[24m/cjs/react-dom-server-legacy.node.development.js:5917:18[90m)[39m
+    at retryNode [90m(/home/jdoe/work/acme-shop/[39mnode_modules/[4mreact-dom[24m/cjs/react-dom-server-legacy.node.development.js:6772:31[90m)[39m
+    at performWork [90m(/home/jdoe/work/acme-shop/[39mnode_modules/[4mreact-dom[24m/cjs/react-dom-server-legacy.node.development.js:7919:19[90m)[39m
+    at startWork [90m(/home/jdoe/work/acme-shop/[39mnode_modules/[4mreact-dom[24m/cjs/react-dom-server-legacy.node.development.js:8807:7[90m)[39m
+    at renderToStringImpl [90m(/home/jdoe/work/acme-shop/[39mnode_modules/[4mreact-dom[24m/cjs/react-dom-server-legacy.node.development.js:8933:7[90m)[39m
+    at process.env.NODE_ENV.exports.renderToString [90m(/home/jdoe/work/acme-shop/[39mnode_modules/[4mreact-dom[24m/cjs/react-dom-server-legacy.node.development.js:10434:14[90m)[39m
+    at [90mfile:///home/jdoe/work/acme-shop/[39msrc/child.mjs:3:1
+
+Node.js v26.15.1

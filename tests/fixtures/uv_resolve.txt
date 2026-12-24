@@ -1,0 +1,6 @@
+  [31m×[0m No solution found when resolving dependencies:
+[31m  ╰─▶ [0mBecause pydantic-settings==2.6.0 depends on pydantic>=2.7.0 and
+[31m      [0myou require pydantic<2, we can conclude that your requirements and
+[31m      [0mpydantic-settings==2.6.0 are incompatible.
+[31m      [0mAnd because you require pydantic-settings==2.6.0, we can conclude that
+[31m      [0myour requirements are unsatisfiable.

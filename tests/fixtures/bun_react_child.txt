@@ -1,0 +1,19 @@
+[0m[1m6824 |[0m               task,
+[0m[1m6825 |[0m               node._currentValue2,
+[0m[1m6826 |[0m               childIndex
+[0m[1m6827 |[0m             )[0m[2m;[0m
+[0m[1m6828 |[0m           request = Object.prototype.toString[0m[3m[1m.call[0m(node)[0m[2m;[0m
+[0m[1m6829 |[0m           [0m[35mthrow[0m Error(
+                       [31m[1m^[0m
+[0m[31merror[0m[2m:[0m [1mObjects are not valid as a React child (found: object with keys {id, label}). If you meant to render a collection of children, use an array instead.[0m
+[0m      [2mat [0m[0m[1m[3mretryNode[0m[2m ([0m[0m[36m[2m/home/jdoe/work/acme-shop/[0m[36mnode_modules/react-dom/cjs/react-dom-server-legacy.browser.development.js[0m[2m:[0m[33m6829[0m[2m:[33m17[0m[2m)[0m
+[0m      [2mat [0m[0m[1m[3mrenderNodeDestructive[0m[2m ([0m[0m[36m[2m/home/jdoe/work/acme-shop/[0m[36mnode_modules/react-dom/cjs/react-dom-server-legacy.browser.development.js[0m[2m:[0m[33m6717[0m[2m:[33m11[0m[2m)[0m
+[0m      [2mat [0m[0m[1m[3mrenderNode[0m[2m ([0m[0m[36m[2m/home/jdoe/work/acme-shop/[0m[36mnode_modules/react-dom/cjs/react-dom-server-legacy.browser.development.js[0m[2m:[0m[33m7268[0m[2m:[33m18[0m[2m)[0m
+[0m      [2mat [0m[0m[1m[3mrenderElement[0m[2m ([0m[0m[36m[2m/home/jdoe/work/acme-shop/[0m[36mnode_modules/react-dom/cjs/react-dom-server-legacy.browser.development.js[0m[2m:[0m[33m5917[0m[2m:[33m18[0m[2m)[0m
+[0m      [2mat [0m[0m[1m[3mretryNode[0m[2m ([0m[0m[36m[2m/home/jdoe/work/acme-shop/[0m[36mnode_modules/react-dom/cjs/react-dom-server-legacy.browser.development.js[0m[2m:[0m[33m6783[0m[2m:[33m21[0m[2m)[0m
+[0m      [2mat [0m[0m[1m[3mperformWork[0m[2m ([0m[0m[36m[2m/home/jdoe/work/acme-shop/[0m[36mnode_modules/react-dom/cjs/react-dom-server-legacy.browser.development.js[0m[2m:[0m[33m7919[0m[2m:[33m19[0m[2m)[0m
+[0m      [2mat [0m[0m[1m[3mstartWork[0m[2m ([0m[0m[36m[2m/home/jdoe/work/acme-shop/[0m[36mnode_modules/react-dom/cjs/react-dom-server-legacy.browser.development.js[0m[2m:[0m[33m8807[0m[2m:[33m7[0m[2m)[0m
+[0m      [2mat [0m[0m[1m[3mrenderToStringImpl[0m[2m ([0m[0m[36m[2m/home/jdoe/work/acme-shop/[0m[36mnode_modules/react-dom/cjs/react-dom-server-legacy.browser.development.js[0m[2m:[0m[33m8933[0m[2m:[33m7[0m[2m)[0m
+[0m      [2mat [0m[0m[36m[2m/home/jdoe/work/acme-shop/[0m[36msrc/child.mjs[0m[2m:[0m[33m3[0m[2m:[33m1[0m
+[0m
+[2mBun v1.4.5 (Linux x64)[0m

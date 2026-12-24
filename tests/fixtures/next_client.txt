@@ -1,0 +1,25 @@
+ [33m[1m⚠[22m[39m Linting is disabled.
+   [1m[38;2;173;127;168m▲ Next.js 15.5.31[39m[22m
+
+ [37m[1m [22m[39m Creating an optimized production build ...
+[31mFailed to compile.
+[39m
+./app/page.js
+Error:   [31mx[0m You're importing a component that needs `useState`. This React Hook only works in a Client Component. To fix, mark the file (or its parent) with the `"use client"` directive.
+  [31m|[0m
+  [31m|[0m  Learn more: https://nextjs.org/docs/app/api-reference/directives/use-client
+  [31m|[0m
+
+   ,-[[36;1;4m/home/jdoe/work/acme-shop/app/page.js[0m:1:1]
+ [2m1[0m | import { useState } from "react";
+   : [35;1m         ^^^^^^^^[0m
+ [2m2[0m | export default function Page() {
+ [2m3[0m |   const [n] = useState(0);
+ [2m4[0m |   return <p>{n}</p>;
+   `----
+
+Import trace for requested module:
+./app/page.js
+
+
+> Build failed because of webpack errors

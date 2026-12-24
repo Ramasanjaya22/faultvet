@@ -1,0 +1,3 @@
+[31merror[0m[2m: [0m[1mCannot find package 'zod' from '/home/jdoe/work/acme-shop/src/missing.mjs'[0m
+[0m
+[2mBun v1.4.5 (Linux x64)[0m

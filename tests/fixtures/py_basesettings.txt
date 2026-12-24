@@ -1,0 +1,12 @@
+Traceback (most recent call last):
+  File [35m"/home/jdoe/work/acme-api/app/pyd_import.py"[0m, line [35m1[0m, in [35m<module>[0m
+    from pydantic import BaseSettings
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/pydantic/__init__.py"[0m, line [35m442[0m, in [35m__getattr__[0m
+    return _getattr_migration(attr_name)
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/pydantic/_migration.py"[0m, line [35m305[0m, in [35mwrapper[0m
+    raise PydanticImportError(
+    ...<3 lines>...
+    )
+[1;35mpydantic.errors.PydanticImportError[0m: [35m`BaseSettings` has been moved to the `pydantic-settings` package. See https://pydantic.dev/docs/validation/2.14/migration/#basesettings-has-moved-to-pydantic-settings for more details.
+
+For further information visit https://errors.pydantic.dev/2.14/u/import-error[0m

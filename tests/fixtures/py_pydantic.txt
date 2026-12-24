@@ -1,0 +1,15 @@
+Traceback (most recent call last):
+  File [35m"<string>"[0m, line [35m1[0m, in [35m<module>[0m
+    from app.config import load; [31mload[0m[1;31m()[0m
+                                 [31m~~~~[0m[1;31m^^[0m
+  File [35m"/home/jdoe/work/acme-api/app/config.py"[0m, line [35m10[0m, in [35mload[0m
+    return Settings(port="not-a-number", database_url=None)
+  File [35m"/home/jdoe/work/acme-api/.venv/lib/python3.14/site-packages/pydantic/main.py"[0m, line [35m280[0m, in [35m__init__[0m
+    validated_self = self.__pydantic_validator__.validate_python(data, self_instance=self)
+[1;35mpydantic_core._pydantic_core.ValidationError[0m: [35m2 validation errors for Settings
+port
+  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='not-a-number', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing
+database_url
+  Input should be a valid string [type=string_type, input_value=None, input_type=NoneType]
+    For further information visit https://errors.pydantic.dev/2.14/v/string_type[0m

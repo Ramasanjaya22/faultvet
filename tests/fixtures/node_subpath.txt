@@ -1,0 +1,19 @@
+node:internal/modules/esm/resolve:989
+    throw error;
+    ^
+
+Error [ERR_PACKAGE_PATH_NOT_EXPORTED]: Package subpath './jsx-dev-runtime/nope' is not defined by "exports" in /home/jdoe/work/acme-shop/node_modules/react/package.json imported from /home/jdoe/work/acme-shop/src/sub.mjs
+[90m    at exportsNotFound (node:internal/modules/esm/resolve:282:10)[39m
+[90m    at packageExportsResolve (node:internal/modules/esm/resolve:630:9)[39m
+[90m    at packageResolve (node:internal/modules/esm/resolve:759:12)[39m
+[90m    at moduleResolve (node:internal/modules/esm/resolve:840:18)[39m
+[90m    at defaultResolve (node:internal/modules/esm/resolve:973:11)[39m
+[90m    at #cachedDefaultResolve (node:internal/modules/esm/loader:758:20)[39m
+[90m    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:778:38)[39m
+[90m    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:816:56)[39m
+[90m    at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:655:27)[39m
+[90m    at ModuleJobSync.syncLink (node:internal/modules/esm/module_job:328:33)[39m {
+  code: [32m'ERR_PACKAGE_PATH_NOT_EXPORTED'[39m
+}
+
+Node.js v26.15.1

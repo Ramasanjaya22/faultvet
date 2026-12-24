@@ -1,0 +1,136 @@
+//! Real colored stderr from Python, pip and uv, with fake user names and paths.
+
+use faultvet::distill::{distill, ErrorSignature, LangHint, Language};
+use faultvet::scrub::Scrubber;
+use faultvet::ansi;
+
+macro_rules! fixture {
+    ($name:literal) => {
+        signature(include_str!(concat!("fixtures/", $name, ".txt")))
+    };
+}
+
+fn signature(raw: &str) -> ErrorSignature {
+    let (scrubbed, _) = Scrubber::new().scrub(&ansi::strip(raw));
+    distill(&scrubbed, LangHint::Auto)
+}
+
+fn packages(signature: &ErrorSignature) -> Vec<&str> {
+    signature
+        .upstream_targets
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect()
+}
+
+#[track_caller]
+fn assert_signature(s: &ErrorSignature, code: &str, message: &str, pkgs: &[&str]) {
+    assert_eq!(s.language, Language::Python);
+    assert_eq!(s.error_code.as_deref(), Some(code), "{s:?}");
+    assert!(s.core_message.contains(message), "{s:?}");
+    assert_eq!(packages(s), pkgs, "{s:?}");
+    assert!(s.core_message.chars().count() <= 180);
+}
+
+#[test]
+fn missing_module() {
+    assert_signature(
+        &fixture!("py_nomod"),
+        "ModuleNotFoundError",
+        "No module named 'torch'",
+        &["torch"],
+    );
+}
+
+#[test]
+fn pydantic_validation_error() {
+    assert_signature(
+        &fixture!("py_pydantic"),
+        "ValidationError",
+        "2 validation errors for Settings",
+        &["pydantic"],
+    );
+}
+
+#[test]
+fn pydantic_moved_symbol() {
+    let s = fixture!("py_basesettings");
+    assert_signature(
+        &s,
+        "PydanticImportError",
+        "`BaseSettings` has been moved",
+        &["pydantic-settings", "pydantic"],
+    );
+    assert_eq!(s.symbols, ["BaseSettings"]);
+}
+
+#[test]
+fn chained_by_direct_cause() {
+    let s = fixture!("py_chained");
+    assert_signature(&s, "SyncError", "sync failed for host", &["requests", "urllib3"]);
+    assert!(
+        s.root_cause.as_deref().unwrap().contains("Connection refused"),
+        "{s:?}"
+    );
+}
+
+#[test]
+fn raised_while_handling_another() {
+    let s = fixture!("py_during");
+    assert_signature(&s, "ValueError", "invalid literal for int()", &[]);
+    assert!(s.root_cause.as_deref().unwrap().starts_with("JSONDecodeError"));
+}
+
+#[test]
+fn pip_resolution_conflict() {
+    assert_signature(
+        &fixture!("pip_resolve"),
+        "ResolutionImpossible",
+        "Cannot install requests==2.32.3 and urllib3<1.0",
+        &["requests", "urllib3"],
+    );
+}
+
+#[test]
+fn uv_resolution_conflict() {
+    assert_signature(
+        &fixture!("uv_resolve"),
+        "NoSolutionFound",
+        "pydantic-settings==2.6.0",
+        &["pydantic-settings", "pydantic"],
+    );
+}
+
+#[test]
+fn torch_frames_in_site_packages_skip_the_stdlib() {
+    let s = signature(
+        "Traceback (most recent call last):\n\
+         \x20 File \"/home/jdoe/app/train.py\", line 9, in <module>\n\
+         \x20   y = model(x)\n\
+         \x20 File \"/usr/lib/python3.12/threading.py\", line 9, in run\n\
+         \x20 File \"/home/jdoe/app/.venv/lib/python3.12/site-packages/torch/nn/modules/linear.py\", line 125, in forward\n\
+         \x20   return F.linear(input, self.weight, self.bias)\n\
+         RuntimeError: mat1 and mat2 shapes cannot be multiplied (4x8 and 4x2)\n",
+    );
+    assert_signature(&s, "RuntimeError", "shapes cannot be multiplied", &["torch"]);
+}
+
+#[test]
+fn windows_traceback() {
+    let s = signature(
+        "Traceback (most recent call last):\r\n\
+         \x20 File \"C:\\Users\\John Doe\\app\\main.py\", line 2, in <module>\r\n\
+         \x20   import numpy\r\n\
+         \x20 File \"C:\\Users\\John Doe\\app\\.venv\\Lib\\site-packages\\numpy\\__init__.py\", line 1, in <module>\r\n\
+         ImportError: DLL load failed while importing _multiarray_umath: The specified module could not be found.\r\n",
+    );
+    assert_signature(&s, "ImportError", "DLL load failed", &["numpy"]);
+}
+
+#[test]
+fn a_hint_overrides_detection() {
+    let (log, _) = Scrubber::new().scrub("KeyError: 'id'");
+    assert_eq!(distill(&log, LangHint::Python).language, Language::Python);
+    assert_eq!(distill(&log, LangHint::Ts).language, Language::JsTs);
+    assert_eq!(distill("segfault", LangHint::Auto).language, Language::Unknown);
+}

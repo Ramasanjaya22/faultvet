@@ -1,0 +1,376 @@
+//! Node, Bun, TypeScript, Vite, Next.js, esbuild and webpack.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use super::{Distilled, Language, LogDistiller};
+
+pub struct TsDistiller;
+
+fn re(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("js regex")
+}
+
+macro_rules! regex {
+    ($pattern:expr) => {{
+        static RE: LazyLock<Regex> = LazyLock::new(|| re($pattern));
+        &*RE
+    }};
+}
+
+const NODE_BUILTINS: &[&str] = &[
+    "assert", "async_hooks", "buffer", "child_process", "cluster", "console", "crypto", "dgram",
+    "dns", "events", "fs", "http", "http2", "https", "inspector", "module", "net", "os", "path",
+    "perf_hooks", "process", "punycode", "querystring", "readline", "repl", "stream",
+    "string_decoder", "timers", "tls", "tty", "url", "util", "v8", "vm", "worker_threads", "zlib",
+];
+
+/// Their frames show who reported a failure, not what failed.
+const BUNDLERS: &[&str] = &["vite", "rollup", "webpack", "esbuild", "rolldown"];
+
+/// What the headline finders agree on.
+#[derive(Default)]
+struct Headline {
+    message: String,
+    code: Option<String>,
+    /// Module specifiers the headline names.
+    specifiers: Vec<String>,
+    symbols: Vec<String>,
+}
+
+impl LogDistiller for TsDistiller {
+    fn language(&self) -> Language {
+        Language::JsTs
+    }
+
+    fn distill(&self, log: &str) -> Distilled {
+        let headline = find_headline(log);
+        let message = tidy(&headline.message);
+
+        let mut packages: Vec<String> = Vec::new();
+        for specifier in &headline.specifiers {
+            add(&mut packages, package_of(specifier));
+        }
+        for name in node_modules_packages(&headline.message) {
+            add(&mut packages, Some(name));
+        }
+        let named = !packages.is_empty();
+        let mut frames: Vec<String> = Vec::new();
+        let mut mentions: Vec<String> = Vec::new();
+        // Resolver traces list every file name they tried; those are not packages.
+        for line in log.lines().filter(|l| !l.ends_with("doesn't exist")) {
+            let sink = if line.trim_start().starts_with("at ") {
+                &mut frames
+            } else {
+                &mut mentions
+            };
+            for name in node_modules_packages(line) {
+                add(sink, Some(name));
+            }
+        }
+        // Once the headline names a package, only stack frames add to it.
+        if named {
+            mentions.clear();
+        }
+        for name in frames.into_iter().chain(mentions) {
+            if !(named && BUNDLERS.contains(&name.as_str())) {
+                add(&mut packages, Some(name));
+            }
+        }
+        if packages.is_empty() {
+            add(&mut packages, framework(log, &message));
+        }
+
+        let mut symbols = headline.symbols;
+        symbols.extend(symbols_in(&message));
+        symbols.retain(|s| !packages.iter().any(|p| p == s));
+
+        Distilled {
+            error_code: headline.code,
+            message,
+            root_cause: None,
+            symbols,
+            packages,
+            runtime: runtime(log),
+        }
+    }
+}
+
+fn find_headline(log: &str) -> Headline {
+    typescript(log)
+        .or_else(|| bundler(log))
+        .or_else(|| node_coded(log))
+        .or_else(|| typed(log))
+        .or_else(|| prefixed(log))
+        .unwrap_or_else(|| Headline {
+            message: fallback_line(log),
+            code: system_code(log),
+            ..Headline::default()
+        })
+}
+
+fn typescript(log: &str) -> Option<Headline> {
+    let caps = regex!(r"(?m)\b(TS\d{4,5}):[ \t]*(.+)$").captures(log)?;
+    let message = caps[2].to_string();
+    let specifiers = regex!(r#"(?:Cannot find module|Module|declaration file for module) '"?([^'"]+)"?'"#)
+        .captures_iter(&message)
+        .map(|c| c[1].to_string())
+        .collect();
+    let symbols = regex!(r"(?:no exported member|Property|Cannot find name) '([^']+)'")
+        .captures_iter(&message)
+        .map(|c| c[1].to_string())
+        .collect();
+    Some(Headline {
+        code: Some(caps[1].to_string()),
+        message,
+        specifiers,
+        symbols,
+    })
+}
+
+/// Unresolved imports and missing exports, as each bundler words them.
+fn bundler(log: &str) -> Option<Headline> {
+    let unresolved = regex!(concat!(
+        r#"(?m)(?:Rollup failed to resolve import|Failed to resolve import|Could not resolve|Can't resolve)"#,
+        r#"[ \t]+["']([^"'\n]+)["'][^\n]*"#,
+    ));
+    let missing_export = regex!(concat!(
+        r#"(?m)(?:["']([\w$]+)["'] is not exported (?:by|from) ["']([^"'\n]+)["'][^\n]*"#,
+        r#"|does not provide an export named ["']([\w$]+)["'][^\n]*"#,
+        r#"|Export ([\w$]+) doesn't exist in target module[^\n]*)"#,
+    ));
+    let not_found = regex!(r#"(?m)Cannot find (?:module|package) ["']([^"'\n]+)["'][^\n]*"#);
+
+    if let Some(c) = missing_export.captures(log) {
+        let whole = c.get(0)?;
+        let line = line_around(log, whole.start());
+        // Node puts the class and the module specifier on the same line.
+        let specifiers = c
+            .get(2)
+            .map(|m| m.as_str().to_string())
+            .or_else(|| {
+                regex!(r#"(?:[Tt]he requested module|from) ["']([^"'\n]+)["']"#)
+                    .captures(line)
+                    .map(|m| m[1].to_string())
+            })
+            .into_iter()
+            .collect();
+        let symbol = c.get(1).or_else(|| c.get(3)).or_else(|| c.get(4))?;
+        return Some(Headline {
+            message: line.to_string(),
+            code: Some("MISSING_EXPORT".into()),
+            specifiers,
+            symbols: vec![symbol.as_str().to_string()],
+        });
+    }
+    if let Some(c) = unresolved.captures(log) {
+        let whole = c.get(0)?;
+        return Some(Headline {
+            message: whole.as_str().to_string(),
+            code: Some("MODULE_NOT_FOUND".into()),
+            specifiers: vec![c[1].to_string()],
+            symbols: Vec::new(),
+        });
+    }
+    let c = not_found.captures(log)?;
+    let whole = c.get(0)?;
+    let explicit = regex!(r"\bERR_[A-Z0-9_]+\b").find(log);
+    Some(Headline {
+        message: whole.as_str().to_string(),
+        code: Some(explicit.map_or("MODULE_NOT_FOUND".into(), |m| m.as_str().into())),
+        specifiers: vec![c[1].to_string()],
+        symbols: Vec::new(),
+    })
+}
+
+/// `Error [ERR_X]: message`
+fn node_coded(log: &str) -> Option<Headline> {
+    let caps = regex!(r"(?m)^[ \t]*(?:Uncaught )?\w*(?:Error|Exception) \[(ERR_[A-Z0-9_]+)\]:[ \t]*(.+)$")
+        .captures(log)?;
+    let message = caps[2].to_string();
+    let specifiers = regex!(r#"(?:Package subpath|require\(\) of ES Module|Cannot use)[^\n]*"#)
+        .find(&message)
+        .map(|m| node_modules_packages(m.as_str()))
+        .unwrap_or_default();
+    Some(Headline {
+        code: Some(caps[1].to_string()),
+        message,
+        specifiers,
+        symbols: Vec::new(),
+    })
+}
+
+/// `TypeError: message`, including the `Error:   x message` of Next.js.
+fn typed(log: &str) -> Option<Headline> {
+    let line = regex!(concat!(
+        r"(?m)^[ \t]*(?:\[?Error: )?(?:Uncaught (?:\(in promise\) )?)?",
+        r"((?:[A-Z]\w*)?(?:Error|Exception)|Type error)(?: \[[^\]\n]*\])?:[ \t]*(?:[x×⨯][ \t]+)?(.*)$",
+    ));
+    let caps = line.captures(log)?;
+    let class = caps[1].to_string();
+    let mut message = caps[2].trim().to_string();
+    if message.is_empty() {
+        let after = &log[caps.get(0)?.end()..];
+        message = after
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("")
+            .to_string();
+    }
+    let code = system_code(log).or_else(|| (class != "Error" && class != "Type error").then(|| class.clone()));
+    let message = if class == "Error" {
+        message
+    } else {
+        format!("{class}: {message}")
+    };
+    Some(Headline {
+        message,
+        code,
+        ..Headline::default()
+    })
+}
+
+/// `error: message` (Bun), `✘ [ERROR] message` (esbuild), `ERROR in …` (webpack).
+fn prefixed(log: &str) -> Option<Headline> {
+    let caps = regex!(r"(?m)^[ \t]*(?:✘ \[ERROR\]|\[ERROR\]|error:|⨯)[ \t]+(.+)$").captures(log);
+    let message = match caps {
+        Some(c) => c[1].to_string(),
+        None => {
+            let c = regex!(r"(?m)^ERROR(?:\[\w+\])? in [^\n]*\n(.+)$").captures(log)?;
+            c[1].to_string()
+        }
+    };
+    Some(Headline {
+        code: system_code(&message).or_else(|| system_code(log)),
+        message,
+        ..Headline::default()
+    })
+}
+
+/// Error codes Node reports in messages or `code:` properties.
+fn system_code(log: &str) -> Option<String> {
+    regex!(r"\b(ERR_[A-Z0-9_]+|E(?:ADDRINUSE|ADDRNOTAVAIL|CONNREFUSED|CONNRESET|NOENT|ACCES|PERM|NOTFOUND|MFILE|NOSPC|TIMEDOUT|PIPE|RESOLVE|BADENGINE|LIFECYCLE))\b")
+        .find(log)
+        .map(|m| m.as_str().to_string())
+}
+
+fn fallback_line(log: &str) -> String {
+    let lines = || log.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines()
+        .find(|l| {
+            let lower = l.to_ascii_lowercase();
+            (lower.contains("error") || lower.contains("failed"))
+                && !lower.starts_with("at ")
+                && lower.trim_end_matches([':', '.']) != "failed to compile"
+                && lower != "error during build:"
+        })
+        .or_else(|| lines().next_back())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn line_around(log: &str, at: usize) -> &str {
+    let start = log[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = log[at..].find('\n').map_or(log.len(), |i| at + i);
+    log[start..end].trim()
+}
+
+/// Drops the location prefix bundlers put before the sentence.
+fn tidy(message: &str) -> String {
+    let prefix = regex!(
+        r"^(?:\[vite\]:?[ \t]*)?(?:<LOCAL_PATH>(?:/\S+)?|\./\S+)?(?:[ \t]*\(\d+:\d+\))?(?::\d+)*:[ \t]+"
+    );
+    let message = message.trim();
+    let message = prefix.replace(message, "");
+    message.trim_start_matches("[vite]: ").trim().to_string()
+}
+
+/// `@scope/name/sub` to `@scope/name`; relative paths and built-ins to nothing.
+pub fn package_of(specifier: &str) -> Option<String> {
+    if let Some((_, rest)) = specifier.split_once("node_modules/") {
+        return package_of(rest.rsplit("node_modules/").next().unwrap_or(rest));
+    }
+    if specifier.starts_with(['.', '/', '\\', '<', '~', '#', '$'])
+        || specifier.starts_with("@/")
+        || specifier.contains(':')
+    {
+        return None;
+    }
+    let mut parts = specifier.split('/');
+    let first = parts.next()?;
+    let name = match first.strip_prefix('@') {
+        Some(_) => format!("{first}/{}", parts.next()?),
+        None => first.to_string(),
+    };
+    (is_package_name(&name) && !NODE_BUILTINS.contains(&name.as_str())).then_some(name)
+}
+
+/// An npm name that is also safe to join onto a directory.
+pub fn is_package_name(name: &str) -> bool {
+    name.len() <= 214
+        && regex!(r"^(?:@[A-Za-z0-9~\-][A-Za-z0-9._~\-]*/)?[A-Za-z0-9~\-][A-Za-z0-9._~\-]*$")
+            .is_match(name)
+}
+
+fn node_modules_packages(text: &str) -> Vec<String> {
+    regex!(r"node_modules/((?:@[\w.~\-]+/)?[\w.~\-]+)")
+        .captures_iter(text)
+        .filter_map(|c| package_of(c[1].trim_end_matches('.')))
+        .collect()
+}
+
+fn add(list: &mut Vec<String>, name: Option<String>) {
+    if let Some(name) = name {
+        if !list.contains(&name) {
+            list.push(name);
+        }
+    }
+}
+
+/// The framework itself, when the failure names no package.
+fn framework(log: &str, message: &str) -> Option<String> {
+    let name = if regex!(r"Next\.js \d|nextjs\.org|\bnext build\b|\bnext dev\b").is_match(log) {
+        "next"
+    } else if regex!(r"\bvite v\d|\[vite\]").is_match(log) {
+        "vite"
+    } else if regex!(r"\bHydration\b|hydrat(?:ion|ing)|\bReact\b").is_match(message) {
+        "react"
+    } else if regex!(r"(?m)^webpack \d").is_match(log) {
+        "webpack"
+    } else {
+        return None;
+    };
+    Some(name.to_string())
+}
+
+fn symbols_in(message: &str) -> Vec<String> {
+    const NOISE: &[&str] = &[
+        "string", "number", "boolean", "object", "undefined", "null", "never", "any", "unknown",
+        "void", "exports", "imports", "default", "function", "Error",
+    ];
+    let pattern = regex!(concat!(
+        r#"[`'"]([A-Za-z_$][\w$.]{1,60})(?:<[^`'"]*>)?(?:\(\))?[`'"]"#,
+        r"|\b([A-Za-z_$][\w$.]{1,60}) is not (?:a function|a constructor|defined|iterable)",
+    ));
+    pattern
+        .captures_iter(message)
+        .filter_map(|c| c.get(1).or_else(|| c.get(2)))
+        .map(|m| m.as_str().trim_end_matches('.').to_string())
+        .filter(|s| !NOISE.contains(&s.as_str()))
+        .collect()
+}
+
+fn runtime(log: &str) -> Option<String> {
+    if let Some(c) = regex!(r"\bBun v(\d+\.\d+\.\d+)").captures(log) {
+        return Some(format!("bun {}", &c[1]));
+    }
+    if let Some(c) = regex!(r"\bNode\.js v(\d+\.\d+\.\d+)").captures(log) {
+        return Some(format!("node {}", &c[1]));
+    }
+    if log.contains("node:internal") {
+        return Some("node".into());
+    }
+    None
+}

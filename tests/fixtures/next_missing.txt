@@ -1,0 +1,13 @@
+ [33m[1m⚠[22m[39m Linting is disabled.
+   [1m[38;2;173;127;168m▲ Next.js 15.5.31[39m[22m
+
+ [37m[1m [22m[39m Creating an optimized production build ...
+[31mFailed to compile.
+[39m
+./app/page.js
+[31m[1mModule not found[22m[39m: Can't resolve '[32mdayjs[39m'
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+> Build failed because of webpack errors
