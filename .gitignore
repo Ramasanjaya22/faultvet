@@ -1,2 +1,3 @@
 /target
 /bench/last-run.json
+/.faultvet-last*.log
