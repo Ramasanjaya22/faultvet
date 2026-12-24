@@ -1,0 +1,16 @@
+file:///tmp/river-pilot-5d6fb79f/76feafb5-2b86/real_logs/node_modules/data-uri-to-buffer/dist/index.js:10
+        throw new TypeError('`uri` does not appear to be a Data URI (must begin with "data:")');
+              ^
+
+TypeError: `uri` does not appear to be a Data URI (must begin with "data:")
+    at dataUriToBuffer [90m(file:///tmp/river-pilot-5d6fb79f/76feafb5-2b86/real_logs/[39mnode_modules/[4mdata-uri-to-buffer[24m/dist/index.js:10:15[90m)[39m
+    at [90mfile:///tmp/river-pilot-5d6fb79f/76feafb5-2b86/real_logs/[39mreal-pkg3.mjs:3:1
+[90m    at #evaluateSync (node:internal/modules/esm/module_job:702:24)[39m
+[90m    at ModuleJobSync.runSync (node:internal/modules/esm/module_job:717:43)[39m
+[90m    at node:internal/modules/esm/loader:383:11[39m
+[90m    at TracingChannel.traceSync (node:diagnostics_channel:557:14)[39m
+[90m    at ModuleLoader.importForEntryPoint (node:internal/modules/esm/loader:372:21)[39m
+[90m    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:184:34)[39m
+[90m    at node:internal/main/run_main_module:33:47[39m
+
+Node.js v26.15.1

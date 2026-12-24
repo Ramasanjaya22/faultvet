@@ -31,6 +31,12 @@ fn run(cli: Cli) -> Result<()> {
             };
             emit(&doctor::report(&project, SKILL)?)
         }
+        Some(Command::Run {
+            out,
+            dir,
+            env,
+            command,
+        }) => run_command(out, dir, env, command),
         Some(Command::Mcp) | None => serve(),
     }
 }
@@ -69,19 +75,46 @@ fn print_config(client: Client) -> Result<()> {
 }
 
 fn diagnose(args: DiagnoseArgs) -> Result<()> {
-    if io::stdin().is_terminal() {
+    if args.stderr_file.is_none() && io::stdin().is_terminal() {
         let _ = writeln!(io::stderr(), "faultvet: paste stderr, then press Ctrl-D");
     }
-    let stderr = capture::read_tail(io::stdin().lock(), capture::MAX_INPUT_BYTES)
-        .context("reading stdin")?;
+    let stderr = match &args.stderr_file {
+        Some(path) => capture::capture_file_tail(path)
+            .with_context(|| format!("reading {}", path.display()))?,
+        None => capture::read_tail(io::stdin().lock(), capture::MAX_INPUT_BYTES)
+            .context("reading stdin")?,
+    };
     let request = Request {
         stderr,
         cwd: args.cwd,
         lang: args.lang.into(),
         max_tokens: args.max_tokens,
+        deep: args.deep,
     };
     let text = runtime()?.block_on(pipeline::diagnose(&request, args.dry_run, args.json))?;
     emit(&text)
+}
+
+fn run_command(
+    out: std::path::PathBuf,
+    dir: Option<std::path::PathBuf>,
+    env: Vec<String>,
+    command: Vec<std::ffi::OsString>,
+) -> Result<()> {
+    let env = env
+        .into_iter()
+        .map(|assignment| {
+            let (key, value) = assignment
+                .split_once('=')
+                .ok_or_else(|| anyhow::anyhow!("--env must be KEY=value"))?;
+            Ok((
+                std::ffi::OsString::from(key),
+                std::ffi::OsString::from(value),
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let status = faultvet::run::run(&out, command, dir.as_deref(), env);
+    std::process::exit(status);
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime> {

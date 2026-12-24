@@ -54,6 +54,7 @@ impl EvidenceTier {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
 pub enum SignalStrength {
     Strong,
     Weak,
@@ -78,9 +79,15 @@ pub struct Evidence {
     /// `YYYY-MM-DD`
     pub published_date: Option<String>,
     pub matched_terms: Vec<String>,
+    #[serde(rename = "highlights")]
     pub scrubbed_highlights: Vec<String>,
     /// Names both the primary package and the error.
     pub direct: bool,
+    /// The explicit package/code/message overlap rules, before tiering.
+    #[serde(skip)]
+    pub strict_match: bool,
+    /// Installation version deltas derived from URLs, never a claim of novelty.
+    pub semver_delta: Option<String>,
     #[serde(skip)]
     pub lanes: Vec<Lane>,
 }
@@ -102,10 +109,31 @@ pub struct Dossier {
     pub evidence: Vec<Evidence>,
     pub lanes_queried: usize,
     pub lane_failures: Vec<LaneFailure>,
+    /// A pre-wire local-only signature returns this without a network call.
+    pub short_circuited: bool,
+    pub api_calls: usize,
+    pub lanes_executed: Vec<Lane>,
+}
+
+impl Default for Dossier {
+    fn default() -> Self {
+        Self {
+            signal_strength: SignalStrength::None,
+            matching_hits: 0,
+            matching_lanes: 0,
+            evidence: Vec::new(),
+            lanes_queried: 0,
+            lane_failures: Vec::new(),
+            short_circuited: false,
+            api_calls: 0,
+            lanes_executed: Vec::new(),
+        }
+    }
 }
 
 pub fn build(signature: &ErrorSignature, results: Vec<LaneResult>, scrubber: &Scrubber) -> Dossier {
     let lanes_queried = results.len();
+    let results_lanes = results.iter().map(|result| result.lane).collect();
     let mut lane_failures = Vec::new();
     // Keyed by canonical URL, in arrival order.
     let mut merged: Vec<(String, Url, SearchHit, Vec<Lane>)> = Vec::new();
@@ -159,11 +187,13 @@ pub fn build(signature: &ErrorSignature, results: Vec<LaneResult>, scrubber: &Sc
                 } else {
                     title
                 },
-                url: address,
+                url: address.clone(),
                 published_date: hit.published_date.as_deref().and_then(date_only),
                 matched_terms: found.matched,
                 scrubbed_highlights: highlights,
                 direct: found.direct,
+                strict_match: found.strong_match,
+                semver_delta: release_delta(signature, &address),
                 lanes,
             })
         })
@@ -179,7 +209,7 @@ pub fn build(signature: &ErrorSignature, results: Vec<LaneResult>, scrubber: &Sc
         )
     });
 
-    let strong = |e: &&Evidence| e.direct && e.tier.is_upstream();
+    let strong = |e: &&Evidence| e.strict_match && e.tier.is_upstream();
     let signal_strength = if evidence.iter().any(|e| strong(&e)) {
         SignalStrength::Strong
     } else if evidence.is_empty() {
@@ -208,6 +238,9 @@ pub fn build(signature: &ErrorSignature, results: Vec<LaneResult>, scrubber: &Sc
         evidence,
         lanes_queried,
         lane_failures,
+        api_calls: lanes_queried,
+        lanes_executed: results_lanes,
+        ..Dossier::default()
     }
 }
 
@@ -358,6 +391,13 @@ fn clean_text(text: &str, scrubber: &Scrubber, max: usize) -> String {
 }
 
 fn clean_highlights(raw: &[String], scrubber: &Scrubber) -> Vec<String> {
+    static SHELL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)(?:\b(?:curl|wget)\b[^\n]*\|\s*(?:sudo\s+)?(?:ba|z|k)?sh\b",
+            r"|\birm\b[^\n]*\|\s*iex\b|\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+/(?:\s|$))",
+        ))
+        .expect("unverified shell regex")
+    });
     // The header fields of a GitHub issue page, which say nothing of the fix.
     static METADATA: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
@@ -375,7 +415,13 @@ fn clean_highlights(raw: &[String], scrubber: &Scrubber) -> Vec<String> {
             .flat_map(|l| l.split("[...]"))
             .filter(|l| !is_noise(l))
             .collect();
-        let text = clean_text(&kept.join("\n"), scrubber, MAX_HIGHLIGHT_CHARS);
+        let mut text = clean_text(&kept.join("\n"), scrubber, MAX_HIGHLIGHT_CHARS);
+        if SHELL.is_match(&text) && !text.starts_with("[UNVERIFIED SHELL CMD]") {
+            text = truncate_chars(
+                &format!("[UNVERIFIED SHELL CMD] {text}"),
+                MAX_HIGHLIGHT_CHARS,
+            );
+        }
         if !text.is_empty() && !out.contains(&text) && out.len() < MAX_HIGHLIGHTS {
             out.push(text);
         }
@@ -446,11 +492,54 @@ const GENERIC_CODES: &[&str] = &[
     "ValidationError",
 ];
 const STOPWORDS: &[&str] = &[
-    "the", "and", "for", "are", "not", "with", "this", "that", "from", "you", "your", "can", "has",
-    "have", "was", "were", "does", "did", "will", "been", "use", "used", "using", "see", "its",
-    "than", "then", "else", "but", "error", "errors", "because", "which", "when", "only",
+    "the",
+    "and",
+    "for",
+    "are",
+    "not",
+    "with",
+    "this",
+    "that",
+    "from",
+    "you",
+    "your",
+    "can",
+    "has",
+    "have",
+    "was",
+    "were",
+    "does",
+    "did",
+    "will",
+    "been",
+    "use",
+    "used",
+    "using",
+    "see",
+    "its",
+    "than",
+    "then",
+    "else",
+    "but",
+    "error",
+    "errors",
+    "failed",
+    "cannot",
+    "module",
+    "found",
+    "file",
+    "line",
+    "type",
+    "unexpected",
+    "invalid",
+    "because",
+    "which",
+    "when",
+    "only",
     // "visit <link> for the full message" is in every such error.
-    "visit", "full", "message",
+    "visit",
+    "full",
+    "message",
 ];
 /// Package names that are also ordinary English words.
 const WORDLIKE: &[&str] = &[
@@ -469,6 +558,7 @@ struct Found {
     matched: Vec<String>,
     direct: bool,
     relevant: bool,
+    strong_match: bool,
 }
 
 /// `_` and `-` are interchangeable in Python package names.
@@ -561,6 +651,7 @@ impl Terms {
             n => (n * 3).div_ceil(5).max(2),
         };
         let enough_tokens = needed > 0 && tokens.len() >= needed;
+        let matched_token_count = tokens.len();
         matched.extend(tokens.into_iter().cloned());
 
         let same_error = specific_code || enough_tokens;
@@ -573,10 +664,20 @@ impl Terms {
                 .code
                 .as_ref()
                 .is_some_and(|(code, _)| EVERYDAY_CODES.contains(&code.as_str()));
+        let primary_package = mentioned.first() == Some(&true);
+        // `direct` is a broader relevance ranking: generic local failures
+        // without a package need both a specific code and message overlap.
+        // Only this explicit predicate can produce a strong upstream signal.
+        let strong_match = if self.packages.is_empty() {
+            unpackaged
+        } else {
+            primary_package && (specific_code || matched_token_count >= 2)
+        };
         Found {
-            direct: unpackaged || (same_error && mentioned.first() == Some(&true)),
+            direct: unpackaged || (same_error && primary_package),
             relevant: same_error || mentioned.contains(&true),
             matched,
+            strong_match,
         }
     }
 }
@@ -623,5 +724,148 @@ fn names_package(folded: &str, url: &Url, name: &str) -> bool {
         let part = |c: char| c.is_alphanumeric() || c == '-';
         !folded[..at].chars().next_back().is_some_and(part)
             && !folded[at + name.len()..].chars().next().is_some_and(part)
+    })
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct OverlapAudit {
+    pub retired_candidates: usize,
+    pub retired_strong: usize,
+    pub current_candidates: usize,
+    pub current_strong: usize,
+}
+
+/// Re-evaluate the retired `direct` predicate and the explicit strong predicate
+/// on identical saved hits. The retired predicate intentionally reuses current
+/// tokenization, so stopword changes are not misreported as a separate effect.
+pub fn audit_overlap(signature: &ErrorSignature, hits: &[SearchHit]) -> OverlapAudit {
+    let terms = Terms::of(signature);
+    let mut audit = OverlapAudit {
+        retired_candidates: 0,
+        retired_strong: 0,
+        current_candidates: 0,
+        current_strong: 0,
+    };
+    for hit in hits {
+        let Some(url) = web_url(&hit.url) else {
+            continue;
+        };
+        let found = terms.find(&url, &hit.title, &hit.highlights);
+        let upstream = classify(&url).is_upstream();
+        audit.retired_candidates += usize::from(found.relevant);
+        audit.retired_strong += usize::from(found.direct && upstream);
+        audit.current_candidates += usize::from(found.relevant);
+        audit.current_strong += usize::from(found.strong_match && upstream);
+    }
+    audit
+}
+
+/// A release tag can prove a direction-safe version delta. This says nothing
+/// about whether that release fixes the error or is the newest release.
+fn release_delta(signature: &ErrorSignature, raw_url: &str) -> Option<String> {
+    let url = Url::parse(raw_url).ok()?;
+    if url.host_str() != Some("github.com") {
+        return None;
+    }
+    let version = url.path().split("/releases/tag/").nth(1)?;
+    if version.contains('/') {
+        return None;
+    }
+    // An adjacent package name (pydantic-core versus pydantic) is not proof
+    // that this monorepo's tag applies to the installed package. Only match
+    // the repository itself; no network lookup is performed to expand aliases.
+    let repo = url
+        .path_segments()?
+        .nth(1)?
+        .to_lowercase()
+        .replace('_', "-");
+    let local = signature.upstream_targets.iter().find_map(|target| {
+        let normalized = target
+            .registry_name()
+            .to_ascii_lowercase()
+            .replace('_', "-");
+        let name = normalized.rsplit('/').next().unwrap_or(&normalized);
+        target
+            .version
+            .as_deref()
+            .filter(|_| repo == name || repo.strip_suffix(".js") == Some(name))
+    })?;
+    parse_semver_delta(local, version)
+}
+
+/// Compare two exact semantic versions and describe only a forward delta.
+/// Build metadata does not affect precedence; prereleases sort before finals.
+pub fn parse_semver_delta(local: &str, latest: &str) -> Option<String> {
+    let local = local.trim().strip_prefix('v').unwrap_or(local.trim());
+    let latest = latest.trim().strip_prefix('v').unwrap_or(latest.trim());
+    let local_release = parse_release_version(local)?;
+    let latest_release = parse_release_version(latest)?;
+    (latest_release > local_release).then(|| format!("{local} -> {latest}"))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Release {
+    core: [u64; 3],
+    prerelease: Vec<String>,
+}
+
+impl PartialOrd for Release {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Release {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        self.core.cmp(&other.core).then_with(|| {
+            match (self.prerelease.is_empty(), other.prerelease.is_empty()) {
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
+                (true, true) => Ordering::Equal,
+                (false, false) => self
+                    .prerelease
+                    .iter()
+                    .zip(&other.prerelease)
+                    .map(|(a, b)| match (a.parse::<u64>(), b.parse::<u64>()) {
+                        (Ok(a), Ok(b)) => a.cmp(&b),
+                        (Ok(_), Err(_)) => Ordering::Less,
+                        (Err(_), Ok(_)) => Ordering::Greater,
+                        (Err(_), Err(_)) => a.cmp(b),
+                    })
+                    .find(|order| *order != Ordering::Equal)
+                    .unwrap_or_else(|| self.prerelease.len().cmp(&other.prerelease.len())),
+            }
+        })
+    }
+}
+
+fn parse_release_version(text: &str) -> Option<Release> {
+    let without_build = text.split_once('+').map_or(text, |(head, _)| head);
+    let (core, prerelease) = without_build
+        .split_once('-')
+        .map_or((without_build, ""), |(head, tail)| (head, tail));
+    let numbers: Vec<&str> = core.split('.').collect();
+    if numbers.len() != 3 || numbers.iter().any(|part| part.is_empty()) {
+        return None;
+    }
+    if !prerelease.is_empty()
+        && prerelease.split('.').any(|part| {
+            part.is_empty() || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    {
+        return None;
+    }
+    Some(Release {
+        core: [
+            numbers[0].parse().ok()?,
+            numbers[1].parse().ok()?,
+            numbers[2].parse().ok()?,
+        ],
+        prerelease: prerelease
+            .split('.')
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect(),
     })
 }

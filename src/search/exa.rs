@@ -12,6 +12,8 @@ use super::{SearchHit, SearchProvider, SearchQuery, LANE_TIMEOUT};
 
 pub const ENDPOINT: &str = "https://api.exa.ai/search";
 pub const API_KEY_VAR: &str = "EXA_API_KEY";
+/// Optional local test endpoint. Non-loopback HTTP is rejected.
+pub const ENDPOINT_VAR: &str = "EXA_ENDPOINT";
 /// Characters of highlight asked for per result. Exa's older `numSentences` and
 /// `highlightsPerUrl` are deprecated.
 pub const HIGHLIGHT_MAX_CHARS: usize = 600;
@@ -33,10 +35,12 @@ pub fn key_from_env() -> Option<String> {
 
 pub struct ExaProvider {
     client: reqwest::Client,
+    endpoint: reqwest::Url,
 }
 
 impl ExaProvider {
     pub fn new(api_key: &str) -> Result<Self> {
+        let endpoint = endpoint_from_env()?;
         let mut key = HeaderValue::from_str(api_key.trim())
             .map_err(|_| anyhow!("{API_KEY_VAR} contains characters not allowed in a header"))?;
         key.set_sensitive(true);
@@ -45,13 +49,14 @@ impl ExaProvider {
         let client = reqwest::Client::builder()
             .default_headers(headers)
             .timeout(LANE_TIMEOUT)
-            .https_only(true)
+            // `endpoint_from_env` allows plaintext only to a loopback test server.
+            .https_only(false)
             // A redirect would carry the key to another host.
             .redirect(Policy::none())
             .user_agent(concat!("faultvet/", env!("CARGO_PKG_VERSION")))
             .build()
             .context("building the HTTP client")?;
-        Ok(Self { client })
+        Ok(Self { client, endpoint })
     }
 
     pub fn from_env() -> Result<Self> {
@@ -70,6 +75,37 @@ pub fn request_body(query: &SearchQuery) -> Value {
         "includeDomains": query.include_domains,
         "contents": { "highlights": { "maxCharacters": HIGHLIGHT_MAX_CHARS } },
     })
+}
+
+/// The default endpoint is fixed HTTPS. An override is restricted to a
+/// loopback host; plain HTTP additionally requires the test-only opt-in. No
+/// error text includes the URL, so an accidental credential cannot leak.
+fn endpoint_from_env() -> Result<reqwest::Url> {
+    let Ok(value) = std::env::var(ENDPOINT_VAR) else {
+        return Ok(reqwest::Url::parse(ENDPOINT).expect("fixed Exa URL"));
+    };
+    let endpoint = reqwest::Url::parse(value.trim()).context("parsing EXA_ENDPOINT")?;
+    let test_http =
+        std::env::var_os("FAULTVET_TEST_HTTP").as_deref() == Some(std::ffi::OsStr::new("1"));
+    let loopback = endpoint.host_str().is_some_and(|host| {
+        host == "localhost"
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    });
+    let local_http = test_http && endpoint.scheme() == "http";
+    if !loopback || !(endpoint.scheme() == "https" || local_http) {
+        bail!(
+            "EXA_ENDPOINT must be a loopback HTTPS URL (HTTP also requires FAULTVET_TEST_HTTP=1)"
+        );
+    }
+    if !endpoint.username().is_empty() || endpoint.password().is_some() {
+        bail!("EXA_ENDPOINT must not contain credentials");
+    }
+    if endpoint.query().is_some() || endpoint.fragment().is_some() {
+        bail!("EXA_ENDPOINT must not contain a query or fragment");
+    }
+    Ok(endpoint)
 }
 
 #[derive(Deserialize)]
@@ -117,7 +153,7 @@ impl SearchProvider for ExaProvider {
     async fn search(&self, query: SearchQuery) -> Result<Vec<SearchHit>> {
         let response = self
             .client
-            .post(ENDPOINT)
+            .post(self.endpoint.clone())
             .json(&request_body(&query))
             .send()
             .await

@@ -1,0 +1,11 @@
+Traceback (most recent call last):
+  File "/tmp/river-pilot-5d6fb79f/76feafb5-2b86/real_logs/chain.py", line 2, in <module>
+    import nonexistent_chained_module_xyz
+ModuleNotFoundError: No module named 'nonexistent_chained_module_xyz'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/tmp/river-pilot-5d6fb79f/76feafb5-2b86/real_logs/chain.py", line 4, in <module>
+    raise RuntimeError("Failed to initialise plugin 'qb-adapter'") from original
+RuntimeError: Failed to initialise plugin 'qb-adapter'

@@ -1,0 +1,9 @@
+{
+  "automatic_retries": 0,
+  "cli_exit_code": 1,
+  "cli_stderr": "faultvet: Exa rate limited the search, so upstream is unknown (Exa returned HTTP 429 (rate limited, retry shortly)).\nRetry shortly, or run with --dry-run (MCP: dry_run: true) to see the queries without any network call.\n",
+  "endpoint": "local loopback mock; never api.exa.ai",
+  "request_count": 1,
+  "response": "HTTP 429 with Retry-After: 0",
+  "transport": "real reqwest; FAULTVET_TEST_HTTP=1 explicit opt-in"
+}

@@ -1,0 +1,4 @@
+  File "/tmp/river-pilot-5d6fb79f/76feafb5-2b86/real_logs/syntax-err.py", line 1
+    def fib(n
+           ^
+SyntaxError: '(' was never closed

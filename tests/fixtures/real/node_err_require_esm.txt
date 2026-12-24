@@ -1,0 +1,22 @@
+node:internal/modules/esm/module_job:365
+    throw new ERR_REQUIRE_ASYNC_MODULE(filename, parent, locations);
+    ^
+
+Error [ERR_REQUIRE_ASYNC_MODULE]: require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.
+Required module: /tmp/river-pilot-5d6fb79f/76feafb5-2b86/real_logs/node_modules/left-hand-pad-tla/index.js
+Require stack:
+- /tmp/river-pilot-5d6fb79f/76feafb5-2b86/real_logs/require-tla.cjs
+[90m    at ModuleJobSync.throwIfAsyncGraph (node:internal/modules/esm/module_job:365:11)[39m
+[90m    at ModuleJobSync.runSync (node:internal/modules/esm/module_job:714:10)[39m
+[90m    at ModuleLoader.importSyncForRequire (node:internal/modules/esm/loader:356:47)[39m
+[90m    at loadESMFromCJS (node:internal/modules/cjs/loader:1786:24)[39m
+[90m    at Module._compile (node:internal/modules/cjs/loader:1950:5)[39m
+[90m    at Object..js (node:internal/modules/cjs/loader:2108:10)[39m
+[90m    at Module.load (node:internal/modules/cjs/loader:1690:32)[39m
+[90m    at Module._load (node:internal/modules/cjs/loader:1480:12)[39m
+[90m    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)[39m
+[90m    at Module.require (node:internal/modules/cjs/loader:1713:12)[39m {
+  code: [32m'ERR_REQUIRE_ASYNC_MODULE'[39m
+}
+
+Node.js v26.15.1

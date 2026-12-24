@@ -206,7 +206,11 @@ fn every_fixture_yields_three_clean_queries() {
     let scrubber = Scrubber::new();
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
     for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
+        let entry = entry.unwrap();
+        if !entry.file_type().unwrap().is_file() {
+            continue;
+        }
+        let path = entry.path();
         let s = signature(&std::fs::read_to_string(&path).unwrap());
         let queries = search::plan_queries(&s, &[], &scrubber);
         assert_eq!(queries.len(), 3);

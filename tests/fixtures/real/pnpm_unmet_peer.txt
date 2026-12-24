@@ -1,0 +1,14 @@
+Progress: resolved [96m1[39m, reused [96m0[39m, downloaded [96m0[39m, added [96m0[39m
+Packages: [32m+8[39m
+[32m+[39m[32m+[39m[32m+[39m[32m+[39m[32m+[39m[32m+[39m[32m+[39m[32m+[39m
+Progress: resolved [96m8[39m, reused [96m5[39m, downloaded [96m3[39m, added [96m8[39m, done
+[41m[31m[[39m[49m[41m[30mERR_PNPM_PEER_DEP_ISSUES[39m[49m[41m[31m][39m[49m [31mUnmet peer dependencies[39m
+
+[93m✕ unmet peer[39m [1mreact[22m
+  [36mInstalled:[39m [2m16.14.0[22m
+  [36mWanted:[39m
+    [96m^18.3.1[39m[36m:[39m
+      [2mreact-dom@18.3.1[22m
+hint: To disable failing on peer dependency issues, add the following to pnpm-workspace.yaml in your project root:
+
+  strictPeerDependencies: false

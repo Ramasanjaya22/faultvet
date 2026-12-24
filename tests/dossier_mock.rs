@@ -9,7 +9,7 @@ use faultvet::dossier::{self, Dossier, EvidenceTier, SignalStrength};
 use faultvet::output::{self, estimate_tokens, Report};
 use faultvet::pipeline::{self, Request, SearchError};
 use faultvet::scrub::Scrubber;
-use faultvet::search::{exa, Lane, SearchHit, SearchProvider, SearchQuery};
+use faultvet::search::{exa, Lane, LaneResult, SearchHit, SearchProvider, SearchQuery};
 use serde_json::{json, Value};
 
 const LOG: &str = include_str!("fixtures/node_missing.txt");
@@ -107,24 +107,263 @@ fn report(max_tokens: usize) -> Report {
     pipeline::prepare(&request, Scrubber::new()).unwrap()
 }
 
-async fn run(mock: &Mock) -> (Report, Dossier) {
-    let report = report(1200);
+fn deep_report(max_tokens: usize) -> Report {
+    let request = Request {
+        stderr: LOG.into(),
+        max_tokens,
+        deep: true,
+        ..Request::default()
+    };
+    pipeline::prepare(&request, Scrubber::new()).unwrap()
+}
+
+/// Tests of the opt-in three-lane fan-out. Adaptive tests use `report`.
+async fn run_deep(mock: &Mock) -> (Report, Dossier) {
+    let report = deep_report(1200);
     let dossier = pipeline::investigate(&report, mock, LONG).await.unwrap();
     (report, dossier)
 }
 
 #[tokio::test]
+async fn empty_hits_with_a_failed_lane_report_unknown_upstream_status() {
+    let mock = Mock::new(
+        Behaviour::Fail("Exa returned HTTP 500"),
+        Behaviour::Hits(vec![]),
+        Behaviour::Hits(vec![]),
+    );
+    let report = report(1200);
+    let dossier = pipeline::investigate(&report, &mock, LONG).await.unwrap();
+    assert_eq!(dossier.signal_strength, SignalStrength::None);
+    assert_eq!(dossier.lane_failures.len(), 1);
+
+    let markdown = faultvet::output::markdown(&report, &dossier);
+    assert!(
+        markdown.contains("Upstream status is unknown"),
+        "{markdown}"
+    );
+    assert!(!markdown.contains("No matching upstream"), "{markdown}");
+    let json: Value = serde_json::from_str(&faultvet::output::json(&report, &dossier)).unwrap();
+    let note = json["note"].as_str().unwrap();
+    assert!(note.contains("unknown"), "{note}");
+    assert!(!note.contains("Treat as a local"), "{note}");
+    assert_eq!(json["lane_failures"].as_array().unwrap().len(), 1);
+
+    let mut compact = report;
+    compact.max_tokens = 200;
+    compact.signature.core_message = "long traceback detail ".repeat(100);
+    let markdown = faultvet::output::markdown(&compact, &dossier);
+    assert!(markdown.contains("Search incomplete"), "{markdown}");
+}
+
+#[tokio::test]
+async fn adaptive_stops_after_a_strong_first_lane_and_escalates_after_weak() {
+    let mock = Mock::hits(
+        vec![direct("https://github.com/colinhacks/zod/issues/7")],
+        vec![],
+        vec![],
+    );
+    let strong = report(1200);
+    let dossier = pipeline::investigate(&strong, &mock, LONG).await.unwrap();
+    {
+        let seen = mock.seen.lock().unwrap();
+        assert_eq!(dossier.signal_strength, SignalStrength::Strong);
+        assert_eq!(dossier.api_calls, 1);
+        assert_eq!(dossier.lanes_executed, [Lane::Issues]);
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].query.contains("issue"));
+        assert!(seen[0].query.contains("pull request"));
+        assert!(seen[0].query.contains("release"));
+    }
+
+    let mock = Mock::hits(
+        vec![unrelated()],
+        vec![],
+        vec![direct("https://nodejs.org/api/errors.html")],
+    );
+    let weak = report(1200);
+    let dossier = pipeline::investigate(&weak, &mock, LONG).await.unwrap();
+    let seen = mock.seen.lock().unwrap();
+    assert_eq!(dossier.api_calls, 2);
+    assert_eq!(dossier.lanes_executed, [Lane::Issues, Lane::Ecosystem]);
+    assert_eq!(seen.len(), 2);
+}
+
+#[tokio::test]
+async fn local_only_signatures_make_zero_calls_and_a_429_is_not_retried() {
+    let mock = Mock::hits(
+        vec![direct("https://github.com/a/b/issues/1")],
+        vec![],
+        vec![],
+    );
+    let local_only = pipeline::prepare(
+        &Request {
+            stderr: "SyntaxError: Unexpected token 'export'\n".into(),
+            ..Request::default()
+        },
+        Scrubber::new(),
+    )
+    .unwrap();
+    let dossier = pipeline::investigate(&local_only, &mock, LONG)
+        .await
+        .unwrap();
+    assert!(dossier.short_circuited);
+    assert_eq!(dossier.signal_strength, SignalStrength::None);
+    assert_eq!(dossier.api_calls, 0);
+    assert!(mock.seen.lock().unwrap().is_empty());
+
+    let mock = Mock::new(
+        Behaviour::Fail("Exa returned HTTP 429 (rate limited, retry shortly)"),
+        Behaviour::Hits(vec![]),
+        Behaviour::Hits(vec![]),
+    );
+    let error = pipeline::investigate(&report(1200), &mock, LONG)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("429"), "{error}");
+    let seen = mock.seen.lock().unwrap();
+    assert_eq!(
+        seen.len(),
+        1,
+        "one rate-limited request, no retry or escalation"
+    );
+    assert_eq!(
+        seen.iter()
+            .filter(|query| query.lane == Lane::Issues)
+            .count(),
+        1,
+        "the rate-limited request ran exactly once"
+    );
+}
+
+#[test]
+fn python_attribute_and_key_errors_are_not_local_only_without_a_package() {
+    for stderr in [
+        "Traceback (most recent call last):\n  File \"app.py\", line 1, in <module>\n    value.split()\nAttributeError: 'NoneType' object has no attribute 'split'\n",
+        "Traceback (most recent call last):\n  File \"app.py\", line 1, in <module>\n    mapping['missing']\nKeyError: 'missing'\n",
+    ] {
+        let report = pipeline::prepare(
+            &Request { stderr: stderr.into(), ..Request::default() },
+            Scrubber::new(),
+        ).unwrap();
+        assert!(!report.short_circuited);
+        assert_eq!(report.queries.len(), 2, "{report:?}");
+    }
+}
+
+#[test]
+fn an_export_only_node_error_uses_the_ts_distiller() {
+    let signature = faultvet::distill::distill(
+        "SyntaxError: The requested module 'chalk' does not provide an export named 'default'\n",
+        Some(faultvet::distill::LangHint::Auto),
+        None,
+    );
+    assert_eq!(signature.language, faultvet::distill::Language::JsTs);
+    assert_eq!(signature.upstream_targets[0].name, "chalk");
+}
+
+#[test]
+fn a_dependency_type_error_without_a_resolved_package_is_searched() {
+    let mut signature = report(1200).signature;
+    signature.error_code = Some("TS2345".into());
+    signature.upstream_targets.clear();
+    signature.has_third_party_frame = true;
+    assert!(!faultvet::search::is_local_only(&signature));
+}
+
+#[test]
+fn release_delta_requires_the_matching_repository_not_a_substring() {
+    let mut signature = report(1200).signature;
+    let mut target = faultvet::distill::TargetLib::new("pydantic");
+    target.version = Some("1.10.0".into());
+    signature.upstream_targets = vec![target];
+    for (repo, expected) in [
+        ("pydantic", Some("1.10.0 -> 2.27.0")),
+        ("pydantic-core", None),
+    ] {
+        let result = LaneResult {
+            lane: Lane::Changes,
+            outcome: Ok(vec![hit(
+                &format!("https://github.com/samuelcolvin/{repo}/releases/tag/v2.27.0"),
+                "pydantic release notes",
+                "pydantic ERR_MODULE_NOT_FOUND release notes",
+            )]),
+        };
+        let dossier = dossier::build(&signature, vec![result], &Scrubber::new());
+        assert_eq!(dossier.evidence.len(), 1);
+        assert_eq!(dossier.evidence[0].semver_delta.as_deref(), expected);
+    }
+}
+
+#[test]
+fn release_deltas_are_forward_semver_facts_not_fix_verdicts() {
+    for (local, listed, expected) in [
+        ("1.2.3", "v1.2.4", Some("1.2.3 -> 1.2.4")),
+        ("1.2.3", "1.2.3", None),
+        ("1.2.3", "1.2.2", None),
+        (
+            "1.2.3-beta.2",
+            "1.2.3-beta.10",
+            Some("1.2.3-beta.2 -> 1.2.3-beta.10"),
+        ),
+        ("1.2.3-beta.10", "1.2.3", Some("1.2.3-beta.10 -> 1.2.3")),
+        ("1.2.3", "v1.2", None),
+        ("1.2.3", "not-a-version", None),
+    ] {
+        assert_eq!(
+            dossier::parse_semver_delta(local, listed),
+            expected.map(str::to_string)
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_issue_release_url_reports_a_local_version_delta() {
+    let root = std::env::temp_dir().join(format!("faultvet-release-{}", std::process::id()));
+    let project = root.join("sample_app");
+    std::fs::create_dir_all(project.join("node_modules/zod")).unwrap();
+    std::fs::write(
+        project.join("node_modules/zod/package.json"),
+        r#"{"name":"zod","version":"3.22.4"}"#,
+    )
+    .unwrap();
+    let report = pipeline::prepare(
+        &Request {
+            stderr: LOG.into(),
+            cwd: Some(project),
+            deep: true,
+            ..Request::default()
+        },
+        Scrubber::new(),
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    let mock = Mock::hits(
+        vec![],
+        vec![direct(
+            "https://github.com/colinhacks/zod/releases/tag/v3.23.0",
+        )],
+        vec![],
+    );
+    let dossier = pipeline::investigate(&report, &mock, LONG).await.unwrap();
+    assert_eq!(
+        dossier.evidence[0].semver_delta.as_deref(),
+        Some("3.22.4 -> 3.23.0")
+    );
+    assert!(output::markdown(&report, &dossier).contains("3.22.4 -> 3.23.0"));
+}
+#[tokio::test]
 async fn three_lanes_run_at_once_with_clean_queries() {
     let slow = Behaviour::Slow(Duration::from_millis(300), vec![]);
     let mock = Mock::new(slow.clone(), slow.clone(), slow);
     // Only the fan-out is timed; local preparation is not what this checks.
-    let report = report(1200);
+    let report = deep_report(1200);
     let started = Instant::now();
-    pipeline::investigate(&report, &mock, LONG).await.unwrap();
+    let dossier = pipeline::investigate(&report, &mock, LONG).await.unwrap();
     assert!(
         started.elapsed() < Duration::from_millis(800),
         "not concurrent"
     );
+    assert_eq!(dossier.api_calls, 3);
 
     let seen = mock.seen.lock().unwrap();
     assert_eq!(seen.len(), 3);
@@ -153,7 +392,7 @@ async fn a_slow_lane_is_dropped_and_reported() {
         Behaviour::Slow(Duration::from_secs(30), vec![]),
         Behaviour::Fail("HTTP 500"),
     );
-    let report = report(1200);
+    let report = deep_report(1200);
     let dossier = pipeline::investigate(&report, &mock, Duration::from_millis(100))
         .await
         .unwrap();
@@ -185,7 +424,7 @@ async fn strong_needs_an_issue_pr_or_release_that_names_package_and_error() {
         "https://github.com/colinhacks/zod/releases/tag/v3.23.0",
     ] {
         let mock = Mock::hits(vec![direct(url)], vec![], vec![]);
-        let (_, dossier) = run(&mock).await;
+        let (_, dossier) = run_deep(&mock).await;
         assert_eq!(dossier.signal_strength, SignalStrength::Strong, "{url}");
     }
 }
@@ -210,7 +449,7 @@ async fn lower_tiers_and_tangential_hits_are_weak() {
         vec![other_package],
         vec![package_only],
     ] {
-        let (_, dossier) = run(&Mock::hits(hits, vec![], vec![])).await;
+        let (_, dossier) = run_deep(&Mock::hits(hits, vec![], vec![])).await;
         assert_eq!(dossier.signal_strength, SignalStrength::Weak, "{dossier:?}");
     }
 }
@@ -219,6 +458,9 @@ async fn lower_tiers_and_tangential_hits_are_weak() {
 async fn judge(log: &str, hit: SearchHit) -> Dossier {
     let request = Request {
         stderr: log.into(),
+        // Preserve this test's full-lane dossier input. In normal adaptive
+        // mode a global TypeScript diagnostic is an intentional pre-wire skip.
+        deep: true,
         ..Request::default()
     };
     let report = pipeline::prepare(&request, Scrubber::new()).unwrap();
@@ -268,7 +510,19 @@ async fn a_specific_code_is_enough_when_no_package_is_named() {
         "{dossier:?}"
     );
 
-    // A generic code, or words alone, stay weak without a package.
+    // A generic class alone never makes a named package's matching page STRONG.
+    let dossier = judge(
+        "TypeError: unsupported platform\n    at /srv/app/node_modules/zod/x.js:1:1\n",
+        hit(
+            "https://github.com/colinhacks/zod/issues/9",
+            "zod TypeError",
+            "zod raises TypeError on this platform.",
+        ),
+    )
+    .await;
+    assert_eq!(dossier.signal_strength, SignalStrength::Weak, "{dossier:?}");
+
+    // Words alone stay weak without a package.
     let log = "TypeError: cannot read property of undefined while rendering the sidebar\n";
     let similar = hit(
         "https://github.com/a/b/issues/1",
@@ -294,7 +548,7 @@ async fn issue_page_metadata_is_not_shown_as_a_comment() {
         "- State: open\n- Author: dependabot[bot]\n- Number: 6\n",
     );
     let mock = Mock::hits(vec![inline, listed], vec![], vec![]);
-    let (_, dossier) = run(&mock).await;
+    let (_, dossier) = run_deep(&mock).await;
     let shown: Vec<&String> = dossier
         .evidence
         .iter()
@@ -310,7 +564,7 @@ async fn issue_page_metadata_is_not_shown_as_a_comment() {
 #[tokio::test]
 async fn nothing_relevant_is_none_and_says_so() {
     let mock = Mock::hits(vec![unrelated()], vec![], vec![]);
-    let (report, dossier) = run(&mock).await;
+    let (report, dossier) = run_deep(&mock).await;
     assert_eq!(dossier.signal_strength, SignalStrength::None);
     assert!(dossier.evidence.is_empty());
     let text = output::markdown(&report, &dossier);
@@ -328,7 +582,7 @@ async fn report_has_the_promised_shape() {
         vec![direct("https://github.com/colinhacks/zod/pull/8")],
         vec![direct("https://stackoverflow.com/questions/1/x")],
     );
-    let (report, dossier) = run(&mock).await;
+    let (report, dossier) = run_deep(&mock).await;
     let text = output::markdown(&report, &dossier);
     assert!(text.starts_with("**Upstream Signal:** `STRONG` (2 matching hits across 2 lanes)\n"));
     assert!(text.contains(
@@ -356,7 +610,7 @@ async fn it_reports_evidence_and_never_a_verdict() {
         vec![],
         vec![],
     );
-    let (report, dossier) = run(&mock).await;
+    let (report, dossier) = run_deep(&mock).await;
     let body: Value = serde_json::from_str(&output::json(&report, &dossier)).unwrap();
     for key in ["verdict", "action_type", "recommendation", "status"] {
         assert!(body.get(key).is_none(), "{key}");
@@ -380,7 +634,7 @@ async fn the_same_page_from_two_lanes_is_listed_once() {
             direct("https://stackoverflow.com/questions/5/another-slug"),
         ],
     );
-    let (_, dossier) = run(&mock).await;
+    let (_, dossier) = run_deep(&mock).await;
     assert_eq!(dossier.evidence.len(), 2, "{dossier:?}");
     assert_eq!(dossier.matching_hits, 1);
     assert_eq!(dossier.matching_lanes, 2);
@@ -391,7 +645,7 @@ async fn at_most_five_items_are_listed() {
     let many = (1..=12)
         .map(|i| direct(&format!("https://github.com/colinhacks/zod/issues/{i}")))
         .collect();
-    let (_, dossier) = run(&Mock::hits(many, vec![], vec![])).await;
+    let (_, dossier) = run_deep(&Mock::hits(many, vec![], vec![])).await;
     assert_eq!(dossier.evidence.len(), dossier::MAX_EVIDENCE);
     assert_eq!(dossier.matching_hits, 12);
 }
@@ -430,7 +684,7 @@ async fn comment_noise_is_removed_and_real_comments_stay() {
         vec![],
         vec![],
     );
-    let (_, dossier) = run(&mock).await;
+    let (_, dossier) = run_deep(&mock).await;
     assert_eq!(
         dossier.evidence[0].scrubbed_highlights,
         ["Delete the lockfile and reinstall."]
@@ -454,7 +708,7 @@ async fn web_text_is_scrubbed_and_defanged() {
         vec![],
         vec![],
     );
-    let (report, dossier) = run(&mock).await;
+    let (report, dossier) = run_deep(&mock).await;
     assert_eq!(dossier.evidence.len(), 1);
     let text = output::markdown(&report, &dossier);
     for bad in [
@@ -492,7 +746,7 @@ async fn the_token_budget_holds_for_markdown_and_json() {
         Behaviour::Hits((6..11).map(long).collect()),
     );
     for max_tokens in [200, 250, 400, 700, 1200, 5000] {
-        let report = report(max_tokens);
+        let report = deep_report(max_tokens);
         let dossier = pipeline::investigate(&report, &mock, LONG).await.unwrap();
         let text = output::markdown(&report, &dossier);
         assert!(estimate_tokens(&text) <= max_tokens, "{max_tokens}: {text}");
@@ -510,7 +764,7 @@ async fn the_token_budget_holds_for_markdown_and_json() {
         let body = output::json(&report, &dossier);
         assert!(estimate_tokens(&body) <= max_tokens, "{max_tokens}: {body}");
         let body: Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(body["signal_strength"], "Strong");
+        assert_eq!(body["signal_strength"], "STRONG");
     }
 }
 
@@ -592,6 +846,7 @@ async fn cwd_gives_versions_but_is_never_sent() {
             project.display()
         ),
         cwd: Some(project),
+        deep: true,
         ..Request::default()
     };
     let report = pipeline::prepare(&request, Scrubber::new()).unwrap();
@@ -662,7 +917,7 @@ async fn the_dossier_fits_a_narrow_sidebar() {
     page.published_date = None;
     page.highlights.push("A second passage.".into());
     let mock = Mock::hits(vec![], vec![], vec![page]);
-    let (report, dossier) = run(&mock).await;
+    let (report, dossier) = run_deep(&mock).await;
     let text = output::markdown(&report, &dossier);
     assert!(text.contains("1. `[DOCS]` ["), "{text}");
     assert!(text.contains("_(published: unknown)_"), "{text}");

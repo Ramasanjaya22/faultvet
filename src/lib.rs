@@ -13,5 +13,6 @@ pub mod dossier;
 pub mod mcp;
 pub mod output;
 pub mod pipeline;
+pub mod run;
 pub mod scrub;
 pub mod search;

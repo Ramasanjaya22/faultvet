@@ -11,7 +11,9 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 use tokio::task::JoinSet;
 
 use crate::distill::LangHint;
+use crate::output;
 use crate::pipeline::{self, Request, DEFAULT_MAX_TOKENS, MIN_MAX_TOKENS};
+use crate::search::{exa::ExaProvider, LANE_TIMEOUT};
 
 pub const TOOL_NAME: &str = "diagnose_error";
 /// Newest first. A client asking for one of these gets it back.
@@ -192,6 +194,14 @@ fn tool() -> Value {
                     "type": "string",
                     "description": "Raw error output. The last 256 KB are used."
                 },
+                "stderr_file": {
+                    "type": "string",
+                    "description": "Local log file; avoids copying large output into the LLM. Never sent."
+                },
+                "deep": {
+                    "type": "boolean", "default": false,
+                    "description": "Search three lanes in parallel instead of the adaptive 1->2 mode."
+                },
                 "cwd": {
                     "type": "string",
                     "description": "Project directory, read locally for package versions. Never sent."
@@ -208,26 +218,64 @@ fn tool() -> Value {
                     "description": "Show what would be searched. Makes no network calls."
                 }
             },
-            "required": ["stderr"],
+            "required": [],
+            "anyOf": [
+                { "required": ["stderr"] },
+                { "required": ["stderr_file"] }
+            ],
             "additionalProperties": false
         }
     })
 }
 
+/// A JSON-RPC argument error, or an operational failure for the tool result.
+#[derive(Debug, thiserror::Error)]
+enum ArgumentError {
+    #[error("{0}")]
+    Invalid(String),
+    #[error("{0}")]
+    Tool(String),
+}
+
+impl From<String> for ArgumentError {
+    fn from(error: String) -> Self {
+        Self::Invalid(error)
+    }
+}
+
+impl From<&str> for ArgumentError {
+    fn from(error: &str) -> Self {
+        Self::Invalid(error.to_string())
+    }
+}
+
 /// Strict on purpose: a mistyped `dry_run` must not turn into a live search.
-fn arguments(mut args: Map<String, Value>) -> Result<(Request, bool), String> {
+fn arguments(mut args: Map<String, Value>) -> std::result::Result<(Request, bool), ArgumentError> {
     // Elsewhere null means "not given"; here that would search live.
     if args.get("dry_run").is_some_and(Value::is_null) {
         return Err("`dry_run` must be true or false; omit it to search".into());
     }
     let mut take = |name: &str| args.remove(name).filter(|v| !v.is_null());
-    let Some(Value::String(stderr)) = take("stderr") else {
-        return Err("`stderr` (string) is required".into());
-    };
     let cwd = match take("cwd") {
         None => None,
         Some(Value::String(s)) => (!s.is_empty()).then(|| PathBuf::from(s)),
         Some(_) => return Err("`cwd` must be a string".into()),
+    };
+    let stderr = match (take("stderr"), take("stderr_file")) {
+        (Some(Value::String(text)), None) => text,
+        (None, Some(Value::String(path))) => {
+            // Like the client's log lookup, resolve relative paths in the
+            // requested project, not in the MCP server's working directory.
+            let path = cwd
+                .as_deref()
+                .unwrap_or_else(|| std::path::Path::new(""))
+                .join(path);
+            crate::capture::capture_file_tail(&path)
+                .map_err(|e| ArgumentError::Tool(format!("cannot read `stderr_file`: {e}")))?
+        }
+        (None, None) => return Err("provide `stderr` or `stderr_file`".into()),
+        (Some(_), Some(_)) => return Err("provide only one of `stderr` or `stderr_file`".into()),
+        _ => return Err("`stderr` and `stderr_file` must be strings".into()),
     };
     let lang = match take("lang_hint") {
         None => LangHint::Auto,
@@ -253,14 +301,20 @@ fn arguments(mut args: Map<String, Value>) -> Result<(Request, bool), String> {
         Some(Value::Bool(b)) => b,
         Some(_) => return Err("`dry_run` must be a boolean".into()),
     };
+    let deep = match take("deep") {
+        None => false,
+        Some(Value::Bool(b)) => b,
+        Some(_) => return Err("`deep` must be a boolean".into()),
+    };
     if let Some(unknown) = args.keys().next() {
-        return Err(format!("unknown argument `{unknown}`"));
+        return Err(format!("unknown argument `{unknown}`").into());
     }
     let request = Request {
         stderr,
         cwd,
         lang,
         max_tokens,
+        deep,
     };
     Ok((request, dry_run))
 }
@@ -274,18 +328,68 @@ async fn call(id: Value, mut params: Value) -> Value {
         Value::Null => Map::new(),
         _ => return failure(id, INVALID_PARAMS, "`arguments` must be an object"),
     };
-    let outcome = match arguments(args) {
-        Ok((request, dry_run)) => pipeline::diagnose(&request, dry_run, false)
-            .await
-            .map_err(|e| format!("{e:#}")),
-        Err(e) => Err(e),
+    let (request, dry_run) = match arguments(args) {
+        Ok(parsed) => parsed,
+        Err(ArgumentError::Invalid(error)) => return failure(id, INVALID_PARAMS, &error),
+        Err(ArgumentError::Tool(error)) => {
+            return success(
+                id,
+                json!({
+                    "content": [{ "type": "text", "text": error }],
+                    "structuredContent": { "error": error },
+                    "isError": true
+                }),
+            );
+        }
     };
-    let (text, is_error) = match outcome {
-        Ok(text) => (text, false),
-        Err(text) => (text, true),
-    };
-    success(
-        id,
-        json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }),
-    )
+    let outcome: Result<(String, Value), String> = async {
+        let report = pipeline::prepare_local(&request).map_err(|error| error.to_string())?;
+        if dry_run {
+            let text = output::dry_run_markdown(&report);
+            let mut structured = serde_json::from_str(&output::dry_run_json(&report))
+                .unwrap_or_else(|_| json!({ "error": "invalid report" }));
+            structured["short_circuited"] = json!(report.short_circuited);
+            structured["api_calls"] = json!(0);
+            structured["lanes_executed"] = json!([]);
+            structured["estimated_tokens"] = json!(output::estimate_tokens(&text));
+            Ok((text, structured))
+        } else if report.short_circuited {
+            let dossier = crate::dossier::Dossier {
+                short_circuited: true,
+                ..crate::dossier::Dossier::default()
+            };
+            let text = output::markdown(&report, &dossier);
+            let structured = serde_json::from_str(&output::json(&report, &dossier))
+                .unwrap_or_else(|_| json!({ "error": "invalid report" }));
+            Ok((text, structured))
+        } else {
+            let provider = ExaProvider::from_env().map_err(|error| format!("{error:#}"))?;
+            let dossier = pipeline::investigate(&report, &provider, LANE_TIMEOUT)
+                .await
+                .map_err(|error| error.to_string())?;
+            let text = output::markdown(&report, &dossier);
+            let structured = serde_json::from_str(&output::json(&report, &dossier))
+                .unwrap_or_else(|_| json!({ "error": "invalid report" }));
+            Ok((text, structured))
+        }
+    }
+    .await;
+    match outcome {
+        Ok((text, structured)) => success(
+            id,
+            json!({
+                "content": [{ "type": "text", "text": text }],
+                "structuredContent": structured,
+                "isError": false
+            }),
+        ),
+        Err(text) => success(
+            id,
+            json!({
+                "content": [{ "type": "text", "text": text }],
+                "structuredContent": { "error": text },
+                "isError": true
+            }),
+        ),
+    }
 }

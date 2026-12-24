@@ -1,0 +1,15 @@
+/tmp/river-pilot-5d6fb79f/76feafb5-2b86/real_logs/node-syntax.cjs:1
+function fib(n {
+               ^
+
+SyntaxError: Unexpected token '{'
+[90m    at wrapSafe (node:internal/modules/cjs/loader:1900:18)[39m
+[90m    at Module._compile (node:internal/modules/cjs/loader:1942:20)[39m
+[90m    at Object..js (node:internal/modules/cjs/loader:2108:10)[39m
+[90m    at Module.load (node:internal/modules/cjs/loader:1690:32)[39m
+[90m    at Module._load (node:internal/modules/cjs/loader:1480:12)[39m
+[90m    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)[39m
+[90m    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:173:5)[39m
+[90m    at node:internal/main/run_main_module:33:47[39m
+
+Node.js v26.15.1

@@ -1,0 +1,3 @@
+  [31m×[0m No solution found when resolving dependencies:
+[31m  ╰─▶ [0mBecause you require click==8.1.0 and click==8.2.0, we can conclude that
+[31m      [0myour requirements are unsatisfiable.

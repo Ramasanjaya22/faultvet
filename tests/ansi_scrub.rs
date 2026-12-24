@@ -22,6 +22,33 @@ fn assert_no_leak(cases: &[(&str, &[&str])]) {
 }
 
 #[test]
+fn secret_suffixes_never_reach_the_outgoing_queries() {
+    let secret = "a9K2mQ7vX4pL8sR5nT6wY1zB";
+    for suffix in ["", ".TAIL", "+TAIL", "[TAIL"] {
+        let input = format!("Error: password={secret}{suffix}\n");
+        let (text, stats) = scrub(&input);
+        assert!(text.contains("password="), "{text}");
+        assert!(!text.contains(secret) && !text.contains("TAIL"), "{text}");
+        assert_eq!(stats.secrets + stats.high_entropy, 1, "{text}");
+        let report = pipeline::prepare(
+            &pipeline::Request {
+                stderr: input,
+                ..pipeline::Request::default()
+            },
+            Scrubber::new(),
+        )
+        .unwrap();
+        assert_eq!(report.queries.len(), 2, "{report:?}");
+        for query in &report.queries {
+            for fragment in [secret, "TAIL"] {
+                assert!(!query.query.contains(fragment), "{query:?}");
+            }
+        }
+    }
+    assert_no_leak(&[("Error: password=hunter2[TAIL\n", &["hunter2", "TAIL"])]);
+}
+
+#[test]
 fn strips_color_cursor_and_hyperlink_sequences() {
     let input = "\x1b[1;38;5;196merror\x1b[0m \x1b]8;;file:///x\x07link\x1b]8;;\x1b\\ \
                  \x1b[?25l\x1b[2K\x1b[1Gdone\x1b(B\x07";
@@ -41,8 +68,8 @@ fn normalizes_line_endings_and_progress_overwrites() {
 fn every_fixture_comes_out_without_escapes() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
     let mut colored = 0;
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+    for path in fixture_files(dir) {
+        let text = std::fs::read_to_string(path).unwrap();
         colored += usize::from(text.contains('\x1b'));
         let plain = ansi::strip_ansi(&text);
         assert!(!plain.contains('\x1b'));
@@ -56,13 +83,26 @@ fn every_fixture_comes_out_without_escapes() {
 #[test]
 fn every_fixture_comes_out_without_local_paths() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
+    for path in fixture_files(dir) {
         let (out, _) = scrub(&std::fs::read_to_string(&path).unwrap());
         for leak in ["jdoe", "/home/", "acme-shop", "acme-ci", "file://"] {
             assert!(!out.contains(leak), "{leak} in {path:?}:\n{out}");
         }
     }
+}
+
+fn fixture_files(dir: &str) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let file_type = entry.file_type().unwrap();
+        if file_type.is_dir() {
+            files.extend(fixture_files(entry.path().to_str().unwrap()));
+        } else if file_type.is_file() && entry.path().extension().is_some_and(|ext| ext == "txt") {
+            files.push(entry.path());
+        }
+    }
+    files
 }
 
 #[test]
@@ -426,7 +466,7 @@ fn queries_carry_nothing_local() {
     };
     let report = pipeline::prepare(&request, Scrubber::new()).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(report.queries.len(), 3);
+    assert_eq!(report.queries.len(), 2);
     for query in &report.queries {
         let text = query.query.to_lowercase();
         for leak in [
@@ -443,6 +483,41 @@ fn queries_carry_nothing_local() {
         }
     }
     assert!(report.signature.upstream_targets.is_empty());
+}
+
+#[test]
+fn entropy_gate_is_limited_to_identifier_assignment_values() {
+    use faultvet::scrub::is_entropy_secret;
+
+    let secret = "zR7qL2vN9xK4tP8mQ6wS3yH5cJ1";
+    assert!(is_entropy_secret(secret));
+    for input in [
+        format!("opaque_value={secret}"),
+        format!("credentials={secret}"),
+        format!("opaque_value: \"{secret}\""),
+        format!("https://public.example/cb?opaque_value={secret}"),
+        format!("https://public.example/cb?a=1&opaque_value={secret}"),
+    ] {
+        let (text, stats) = Scrubber::new().scrub(&input);
+        assert!(!text.contains(secret), "{text}");
+        assert_eq!(stats.high_entropy, 1, "{input} -> {text} {stats:?}");
+        assert!(text.contains("[REDACTED_HIGH_ENTROPY]"), "{text}");
+        assert_eq!(stats.secrets, 0, "only the entropy gate owns this value");
+    }
+    let (provider, stats) =
+        Scrubber::new().scrub("api_key=ghp_16C7e42F292c6912E7710c838347Ae178B4a");
+    assert!(provider.ends_with("<SECRET>"), "{provider}");
+    assert_eq!((stats.secrets, stats.high_entropy), (1, 0));
+    for ordinary in [
+        secret.to_string(),
+        format!("Error [ERR_NATIVE]: Cannot find module {secret}"),
+        format!("    at fn (/srv/app/node_modules/pkg/{secret}.js:1:1)"),
+        "InvalidConfigurationException ReactHydrationMismatchError".into(),
+        "@tanstack/react-router-devtools".into(),
+    ] {
+        let (text, stats) = Scrubber::new().scrub(&ordinary);
+        assert_eq!(stats.high_entropy, 0, "{ordinary} -> {text}");
+    }
 }
 
 #[test]

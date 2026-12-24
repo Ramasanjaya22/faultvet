@@ -104,8 +104,23 @@ fn handshake_and_the_single_tool() {
     assert_eq!(tools.len(), 1);
     assert_eq!(tools[0]["name"], "diagnose_error");
     let schema = &tools[0]["inputSchema"];
-    assert_eq!(schema["required"], json!(["stderr"]));
-    for name in ["stderr", "cwd", "lang_hint", "max_tokens", "dry_run"] {
+    assert_eq!(schema["required"], json!([]));
+    assert_eq!(
+        schema["anyOf"],
+        json!([
+            { "required": ["stderr"] },
+            { "required": ["stderr_file"] }
+        ])
+    );
+    for name in [
+        "stderr",
+        "stderr_file",
+        "deep",
+        "cwd",
+        "lang_hint",
+        "max_tokens",
+        "dry_run",
+    ] {
         assert!(schema["properties"][name].is_object(), "{name}");
     }
 }
@@ -128,12 +143,100 @@ fn dry_run_call_returns_signature_and_queries() {
     let text = text(&replies[0]);
     assert!(text.contains("_Privacy Audit: 0 network calls_"), "{text}");
     assert!(text.contains("ERR_MODULE_NOT_FOUND"), "{text}");
-    for lane in ["[issues]", "[changes]", "[ecosystem]"] {
+    for lane in ["[issues]", "[ecosystem]"] {
         assert!(text.contains(lane), "{text}");
     }
+    assert!(!text.contains("[changes]"), "{text}");
+    let structured = &result["structuredContent"];
+    assert!(structured.is_object());
+    assert_eq!(structured["api_calls"], 0);
+    assert_eq!(structured["short_circuited"], false);
+    assert_eq!(structured["queries"].as_array().unwrap().len(), 2);
+    assert!(structured["estimated_tokens"].is_number());
     for leak in ["jdoe", "/home/", "\x1b"] {
         assert!(!text.contains(leak), "{text}");
     }
+}
+
+#[test]
+fn odd_byte_utf16_stdin_keeps_the_bounded_error() {
+    let mut bytes = vec![0xff, 0xfe];
+    for _ in 0..140_000 {
+        bytes.extend_from_slice(b"n\0\n\0");
+    }
+    for byte in "Error: final marker\n".encode_utf16() {
+        bytes.extend_from_slice(&byte.to_le_bytes());
+    }
+    bytes.push(0x7f);
+    let output = run(&["diagnose", "--dry-run"], &bytes);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("final marker"), "{stdout}");
+    assert!(!stdout.contains("stderr is empty"), "{stdout}");
+}
+
+#[test]
+fn stderr_file_and_deep_mode_return_markdown_and_structured_json() {
+    let root = std::env::temp_dir().join(format!("faultvet-mcp-file-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("colored error.log");
+    std::fs::write(&path, LOG).unwrap();
+    let replies = session(&[call(
+        1,
+        json!({
+            "stderr_file": path.to_str().unwrap(),
+            "deep": true,
+            "dry_run": true
+        }),
+    )]);
+    let result = &replies[0]["result"];
+    assert_eq!(result["isError"], false);
+    assert!(text(&replies[0]).starts_with("**Dry Run**"));
+    let structured = &result["structuredContent"];
+    assert!(structured.is_object());
+    assert!(structured["signature"].is_object());
+    assert!(structured["scrub_stats"].is_object());
+    assert_eq!(structured["queries"].as_array().unwrap().len(), 3);
+    assert_eq!(structured["api_calls"], 0);
+    assert_eq!(structured["lanes_executed"], json!([]));
+    assert_eq!(
+        structured["estimated_tokens"],
+        json!(text(&replies[0]).chars().count().div_ceil(4))
+    );
+
+    let conflict = session(&[call(
+        2,
+        json!({ "stderr": LOG, "stderr_file": path, "dry_run": true }),
+    )]);
+    assert_eq!(conflict[0]["error"]["code"], -32602);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn relative_stderr_file_uses_the_requested_project_directory() {
+    let root = std::env::temp_dir().join(format!("faultvet-mcp-cwd-{}", std::process::id()));
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        root.join("failure.log"),
+        "Cannot find package 'wrong-server-root'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("failure.log"),
+        "Cannot find package 'right-project'\n",
+    )
+    .unwrap();
+    let replies = session(&[call(
+        1,
+        json!({
+            "stderr_file": "failure.log", "cwd": project.to_str().unwrap(), "dry_run": true
+        }),
+    )]);
+    let body = text(&replies[0]);
+    assert!(body.contains("right-project"), "{body}");
+    assert!(!body.contains("wrong-server-root"), "{body}");
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -166,8 +269,13 @@ fn bad_arguments_never_fall_through_to_a_live_search() {
         .map(|(i, args)| call(i as u32 + 1, args.clone()))
         .collect();
     for reply in session(&frames) {
-        assert_eq!(reply["result"]["isError"], true, "{reply}");
-        assert!(!text(&reply).contains("EXA_API_KEY"), "{reply}");
+        if let Some(error) = reply.get("error") {
+            assert_eq!(error["code"], -32602, "{reply}");
+            assert!(!error["message"].as_str().unwrap().contains("EXA_API_KEY"));
+        } else {
+            assert_eq!(reply["result"]["isError"], true, "{reply}");
+            assert!(!text(&reply).contains("EXA_API_KEY"), "{reply}");
+        }
     }
 }
 
@@ -212,6 +320,56 @@ fn a_structured_id_is_rejected_not_echoed() {
 }
 
 #[test]
+fn nonexistent_and_unreadable_stderr_files_are_clean_tool_errors() {
+    let root = std::env::temp_dir().join(format!("faultvet-mcp-unreadable-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir(&root).unwrap();
+    let missing = root.join("missing.log");
+    for path in [&missing, &root] {
+        let replies = session(&[call(
+            1,
+            json!({ "stderr_file": path.to_str().unwrap(), "dry_run": true }),
+        )]);
+        let text = text(&replies[0]);
+        if let Some(error) = replies[0].get("error") {
+            assert_eq!(error["code"], -32602);
+        } else {
+            assert_eq!(replies[0]["result"]["isError"], true, "{text}");
+            assert!(
+                text.contains("regular file") || text.contains("No such file"),
+                "{text}"
+            );
+        }
+        assert!(!text.contains("EXA_API_KEY"), "{text}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn ordinary_local_diagnose_needs_no_key_and_makes_no_search() {
+    for log in [
+        "SyntaxError: unexpected token 'export'\n",
+        "SyntaxError: Unexpected token 'export'\n",
+    ] {
+        let output = run(&["diagnose", "--json"], log.as_bytes());
+        assert!(output.status.success(), "{output:?}");
+        let body: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(body["short_circuited"], true);
+        assert_eq!(body["api_calls"], 0);
+        assert_eq!(body["lanes_executed"], json!([]));
+        assert_eq!(body["signal_strength"], "NONE");
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("EXA_API_KEY"));
+    }
+    let replies = session(&[call(
+        1,
+        json!({ "stderr": "SyntaxError: unexpected token 'export'" }),
+    )]);
+    assert_eq!(replies[0]["result"]["isError"], false);
+    assert_eq!(replies[0]["result"]["structuredContent"]["api_calls"], 0);
+    assert!(!text(&replies[0]).contains("EXA_API_KEY"));
+}
+
+#[test]
 fn a_huge_log_is_cut_to_its_tail() {
     let mut log = "noise noise noise\n".repeat(100_000);
     log.push_str(LOG);
@@ -225,7 +383,7 @@ fn diagnose_dry_run_reads_stdin() {
     assert!(output.status.success(), "{output:?}");
     let body: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(body["network_calls"], 0);
-    assert_eq!(body["queries"].as_array().unwrap().len(), 3);
+    assert_eq!(body["queries"].as_array().unwrap().len(), 2);
 }
 
 #[test]

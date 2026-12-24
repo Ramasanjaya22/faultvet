@@ -37,6 +37,8 @@ pub struct ScrubStats {
     pub uuids: usize,
     pub timestamps: usize,
     pub pids: usize,
+    /// Tokens caught by the scoped Shannon entropy gate.
+    pub high_entropy: usize,
 }
 
 impl ScrubStats {
@@ -48,6 +50,7 @@ impl ScrubStats {
     /// Everything that is neither a path nor a run identifier.
     pub fn secrets_and_addresses(&self) -> usize {
         self.secrets
+            + self.high_entropy
             + self.ip_addresses
             + self.internal_hosts
             + self.hex_addresses
@@ -201,6 +204,8 @@ impl Scrubber {
                 .any(|dir| version::is_local_name(dir, name))
         };
         let text = paths::scrub_paths(&text, &mut stats, &is_local);
+        // Attribute scoped key/value entropy before broader credential rules.
+        let text = entropy_gate(&text, &mut stats);
         let text = assignments(&text, &mut stats);
         let text = context::credentials(&text, &mut stats);
         let text = identities(&text, &mut stats);
@@ -550,6 +555,8 @@ fn assignments(text: &str, stats: &mut ScrubStats) -> String {
 /// A value this scrubber already wrote.
 fn is_placeholder(value: &str) -> bool {
     regex!(r"^<[A-Z_]+>(?:/(?:node_modules|site-packages)/\S*)?$").is_match(value)
+        || value == "[REDACTED_HIGH_ENTROPY]"
+        || value == "[REDACTED_HIGH_ENTROPY"
 }
 
 /// `password: string` in a type error is a type, not a password.
@@ -799,4 +806,60 @@ fn redact_names(
     }
     out.push_str(&text[last..]);
     out
+}
+
+// ── Scoped Shannon entropy gate ────────────────────────────────────────────
+// Only key-value assignment/query contexts reach this last-resort rule.
+
+/// Shannon entropy of `text` in bits per character for this ASCII-scoped gate.
+pub fn shannon_entropy(text: &str) -> f64 {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() {
+        return 0.0;
+    }
+    let mut counts = [0u32; 256];
+    for &byte in bytes {
+        counts[byte as usize] += 1;
+    }
+    let n = bytes.len() as f64;
+    counts
+        .iter()
+        .filter(|&&count| count > 0)
+        .map(|&count| {
+            let p = count as f64 / n;
+            -p * p.log2()
+        })
+        .sum()
+}
+
+/// Length, mixed letters/digits and entropy required by the scoped gate.
+pub fn is_entropy_secret(token: &str) -> bool {
+    token.len() >= 24
+        && token.bytes().any(|b| b.is_ascii_digit())
+        && token.bytes().any(|b| b.is_ascii_alphabetic())
+        && shannon_entropy(token) > 4.2
+}
+
+/// Scans only tokens immediately after `key=`, `key:`, `?key=` or `&key=`.
+/// Bare stack frames, import paths and PascalCase names never enter the gate.
+fn entropy_gate(text: &str, stats: &mut ScrubStats) -> String {
+    static ASSIGNMENT_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?i)(?P<prefix>[A-Za-z_][A-Za-z0-9_.\-]{0,63}\s*[:=]\s*)(?P<quote>["']?)(?P<value>[A-Za-z0-9_\-]{24,}[^\s,;&)\]}"'`]*)"#,
+        )
+        .expect("entropy assignment regex")
+    });
+    ASSIGNMENT_VALUE
+        .replace_all(text, |captures: &Captures<'_>| {
+            let value = captures.name("value").expect("value").as_str();
+            if !is_entropy_secret(value) {
+                return captures[0].to_string();
+            }
+            stats.high_entropy += 1;
+            format!(
+                "{}{}[REDACTED_HIGH_ENTROPY]",
+                &captures["prefix"], &captures["quote"]
+            )
+        })
+        .into_owned()
 }
