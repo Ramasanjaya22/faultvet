@@ -38,7 +38,7 @@ impl EvidenceTier {
             Self::ReleaseOrChangelog => "RELEASE",
             Self::PullRequest => "PR",
             Self::Issue => "ISSUE",
-            Self::EcosystemDoc => "DOC",
+            Self::EcosystemDoc => "DOCS",
             Self::ForumQA => "FORUM",
             Self::Other => "PAGE",
         }

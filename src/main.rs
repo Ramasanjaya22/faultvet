@@ -4,9 +4,9 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::Parser;
 
-use faultvet::cli::{Cli, Command, DiagnoseArgs};
+use faultvet::cli::{Cli, Client, Command, DiagnoseArgs};
 use faultvet::pipeline::{self, Request};
-use faultvet::{capture, mcp};
+use faultvet::{capture, client_config, doctor, mcp};
 
 fn main() -> ExitCode {
     match run(Cli::parse()) {
@@ -23,7 +23,14 @@ fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Command::Diagnose(args)) => diagnose(args),
         Some(Command::PrintSkill) => print_exact(SKILL),
-        Some(Command::PrintConfig) => print_config(),
+        Some(Command::PrintConfig { client }) => print_config(client),
+        Some(Command::Doctor { cwd }) => {
+            let project = match cwd {
+                Some(dir) => dir,
+                None => std::env::current_dir().context("reading the current directory")?,
+            };
+            emit(&doctor::report(&project, SKILL)?)
+        }
         Some(Command::Mcp) | None => serve(),
     }
 }
@@ -46,20 +53,18 @@ fn serve() -> Result<()> {
 }
 
 /// Prints a config snippet. It never writes a file and never reads a real key.
-fn print_config() -> Result<()> {
+fn print_config(client: Client) -> Result<()> {
     let exe = std::env::current_exe().context("locating this executable")?;
     let exe = exe
         .to_str()
         .context("the path of this executable is not valid UTF-8")?;
-    let config = serde_json::json!({
-        "mcpServers": {
-            "faultvet": {
-                "command": exe,
-                "args": ["mcp"],
-                "env": { "EXA_API_KEY": "<your-exa-api-key>" }
-            }
-        }
-    });
+    let config = client_config::snippet(client, exe);
+    // Stdout is only the JSON, so it can be redirected into the file.
+    let _ = writeln!(
+        io::stderr(),
+        "faultvet: add this to {}",
+        client_config::destination(client)
+    );
     emit(&serde_json::to_string_pretty(&config).context("encoding the config")?)
 }
 

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 326" width="800" height="326" role="img" aria-labelledby="t d" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace">
+  <title id="t">faultvet</title>
+  <desc id="d">On your machine, stderr is scrubbed and distilled. Only three queries go to api.exa.ai. The results are scrubbed and ranked into an evidence dossier on your machine.</desc>
+  <rect width="800" height="326" fill="#0d0f12"/>
+  <path d="M20 34H34L40 18L46 48L52 34H64" fill="none" stroke="#ff6369" stroke-width="3"/>
+  <text x="78" y="45" font-size="34" font-weight="700" fill="#e6e8eb">fault<tspan fill="#46c386">vet</tspan></text>
+  <text x="780" y="42" text-anchor="end" font-size="13" fill="#a3a8b3">upstream evidence for JS/TS and Python errors</text>
+  <path d="M20 66H780" stroke="#5a6270" stroke-width="1"/>
+  <text x="20" y="96" font-size="12" fill="#a3a8b3">your machine</text>
+  <rect x="20" y="110" width="150" height="56" rx="4" fill="none" stroke="#ff6369" stroke-width="1.5"/>
+  <text x="95" y="134" text-anchor="middle" font-size="15" font-weight="700" fill="#e6e8eb">stderr</text>
+  <text x="95" y="153" text-anchor="middle" font-size="12" fill="#a3a8b3">paths, tokens, ANSI</text>
+  <rect x="223" y="110" width="150" height="56" rx="4" fill="none" stroke="#5a6270" stroke-width="1.5"/>
+  <text x="298" y="134" text-anchor="middle" font-size="15" font-weight="700" fill="#e6e8eb">scrub</text>
+  <text x="298" y="153" text-anchor="middle" font-size="12" fill="#a3a8b3">pattern matching</text>
+  <rect x="426" y="110" width="150" height="56" rx="4" fill="none" stroke="#5a6270" stroke-width="1.5"/>
+  <text x="501" y="134" text-anchor="middle" font-size="15" font-weight="700" fill="#e6e8eb">distill</text>
+  <text x="501" y="153" text-anchor="middle" font-size="12" fill="#a3a8b3">code, package</text>
+  <rect x="630" y="110" width="150" height="56" rx="4" fill="none" stroke="#46c386" stroke-width="1.5"/>
+  <text x="705" y="134" text-anchor="middle" font-size="15" font-weight="700" fill="#e6e8eb">dossier</text>
+  <text x="705" y="153" text-anchor="middle" font-size="12" fill="#a3a8b3">ranked evidence</text>
+  <path d="M170 138L223 138M216 134L223 138L216 142" fill="none" stroke="#5a6270" stroke-width="1.5"/>
+  <path d="M373 138L426 138M419 134L426 138L419 142" fill="none" stroke="#5a6270" stroke-width="1.5"/>
+  <path d="M20 212H480M522 212H684M726 212H780" stroke="#5a6270" stroke-width="1.5" stroke-dasharray="6 6"/>
+  <text x="20" y="232" font-size="12" fill="#a3a8b3">network</text>
+  <path d="M501 166L501 248M497 241L501 248L505 241" fill="none" stroke="#e6e8eb" stroke-width="1.5"/>
+  <text x="489" y="194" text-anchor="end" font-size="12" fill="#e6e8eb">3 queries</text>
+  <path d="M705 248L705 166M701 173L705 166L709 173" fill="none" stroke="#e6e8eb" stroke-width="1.5"/>
+  <text x="693" y="194" text-anchor="end" font-size="12" fill="#e6e8eb">results</text>
+  <rect x="426" y="248" width="354" height="56" rx="4" fill="none" stroke="#5a6270" stroke-width="1.5"/>
+  <text x="603" y="272" text-anchor="middle" font-size="15" font-weight="700" fill="#e6e8eb">api.exa.ai</text>
+  <text x="603" y="291" text-anchor="middle" font-size="12" fill="#a3a8b3">issues · changes · ecosystem</text>
+</svg>

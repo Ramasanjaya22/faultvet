@@ -651,3 +651,65 @@ async fn the_uv_verdict_sentence_is_not_evidence() {
     let dossier = pipeline::investigate(&report, &mock, LONG).await.unwrap();
     assert_eq!(dossier.signal_strength, SignalStrength::Weak, "{dossier:?}");
 }
+
+#[tokio::test]
+async fn the_dossier_fits_a_narrow_sidebar() {
+    let mut page = hit(
+        "https://nodejs.org/api/errors.html",
+        "ERR_MODULE_NOT_FOUND",
+        "Cannot find package 'zod' is raised with ERR_MODULE_NOT_FOUND.",
+    );
+    page.published_date = None;
+    page.highlights.push("A second passage.".into());
+    let mock = Mock::hits(vec![], vec![], vec![page]);
+    let (report, dossier) = run(&mock).await;
+    let text = output::markdown(&report, &dossier);
+    assert!(text.contains("1. `[DOCS]` ["), "{text}");
+    assert!(text.contains("_(published: unknown)_"), "{text}");
+    let quotes = text.lines().filter(|l| l.starts_with("   > ")).count();
+    assert_eq!(quotes, 1, "{text}");
+    assert!(!text.contains("A second passage"), "{text}");
+    assert!(!text.lines().any(|line| line.starts_with('|')), "{text}");
+}
+
+#[tokio::test]
+async fn a_shared_failure_is_two_lines_with_a_way_out() {
+    for (why, what, action) in [
+        (
+            "Exa returned HTTP 429 (rate limited, retry shortly)",
+            "rate limited",
+            "Retry shortly",
+        ),
+        (
+            "Exa returned HTTP 401 (check EXA_API_KEY)",
+            "rejected the API key",
+            "Check EXA_API_KEY",
+        ),
+        (
+            "Exa request failed: error sending request: connection refused",
+            "Could not reach api.exa.ai",
+            "Check the network",
+        ),
+        ("Exa returned HTTP 500", "Every search lane failed", "Retry"),
+    ] {
+        let fail = Behaviour::Fail(why);
+        let mock = Mock::new(fail.clone(), fail.clone(), fail);
+        let error = pipeline::investigate(&report(1200), &mock, LONG)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error.lines().count(), 2, "{error}");
+        assert!(error.lines().next().unwrap().contains(what), "{error}");
+        assert!(error.lines().nth(1).unwrap().contains(action), "{error}");
+        assert!(error.contains("--dry-run"), "{error}");
+    }
+
+    let slow = Behaviour::Slow(Duration::from_secs(30), vec![]);
+    let mock = Mock::new(slow.clone(), slow.clone(), slow);
+    let error = pipeline::investigate(&report(1200), &mock, Duration::from_millis(50))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("Exa did not answer in time"), "{error}");
+    assert_eq!(error.lines().count(), 2, "{error}");
+}

@@ -16,9 +16,20 @@ pub const API_KEY_VAR: &str = "EXA_API_KEY";
 /// `highlightsPerUrl` are deprecated.
 pub const HIGHLIGHT_MAX_CHARS: usize = 600;
 
-pub const MISSING_KEY: &str = "EXA_API_KEY is not set. Set it in the environment to search \
-upstream, or use `--dry-run` (MCP: `dry_run: true`) to see the scrubbed signature and \
-queries without any network call.";
+/// Two lines: what happened, then what to do.
+pub const MISSING_KEY: &str = "EXA_API_KEY is not set, so nothing was searched.\n\
+Set it, or run with --dry-run (MCP: dry_run: true) to see the queries without any network call.";
+
+/// The key in the environment. A config placeholder nobody filled in, such as
+/// an unexpanded `${EXA_API_KEY}`, is not a key.
+pub fn key_from_env() -> Option<String> {
+    let key = std::env::var(API_KEY_VAR).ok()?;
+    let trimmed = key.trim();
+    let placeholder = ["${", "{env:", "<"]
+        .iter()
+        .any(|start| trimmed.starts_with(start));
+    (!trimmed.is_empty() && !placeholder).then_some(key)
+}
 
 pub struct ExaProvider {
     client: reqwest::Client,
@@ -44,9 +55,9 @@ impl ExaProvider {
     }
 
     pub fn from_env() -> Result<Self> {
-        match std::env::var(API_KEY_VAR) {
-            Ok(key) if !key.trim().is_empty() => Self::new(&key),
-            _ => bail!(MISSING_KEY),
+        match key_from_env() {
+            Some(key) => Self::new(&key),
+            None => bail!(MISSING_KEY),
         }
     }
 }

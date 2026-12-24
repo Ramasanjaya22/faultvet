@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::distill::{truncate_chars, ErrorSignature};
+use crate::distill::{truncate_chars, ErrorSignature, Language};
 use crate::dossier::{Dossier, Evidence, LaneFailure, SignalStrength};
 use crate::scrub::{ScrubStats, Scrubber};
 use crate::search::SearchQuery;
@@ -99,13 +99,11 @@ fn evidence_block(index: usize, evidence: &Evidence, quote: usize) -> String {
         evidence.tier.label(),
         evidence.url
     );
-    if let Some(date) = &evidence.published_date {
-        block.push_str(&format!(" _(published: {date})_"));
-    }
-    block.push('\n');
-    if quote > 0 && !evidence.scrubbed_highlights.is_empty() {
-        let text = evidence.scrubbed_highlights.join(" … ");
-        block.push_str(&format!("   > {}\n", truncate_chars(&text, quote)));
+    let date = evidence.published_date.as_deref().unwrap_or("unknown");
+    block.push_str(&format!(" _(published: {date})_\n"));
+    // One short quote: the report is read in a narrow sidebar.
+    if let Some(first) = evidence.scrubbed_highlights.first().filter(|_| quote > 0) {
+        block.push_str(&format!("   > {}\n", truncate_chars(first, quote)));
     }
     block
 }
@@ -160,7 +158,7 @@ pub fn markdown(report: &Report, dossier: &Dossier) -> String {
     let fits = |text: &str| estimate_tokens(text) <= report.max_tokens;
 
     let all = dossier.evidence.len();
-    let attempts = [300, 200, 120]
+    let attempts = [200, 120]
         .map(|quote| (all, quote))
         .into_iter()
         .chain((1..all).rev().map(|items| (items, 120)))
@@ -244,30 +242,113 @@ pub fn json(report: &Report, dossier: &Dossier) -> String {
     }
 }
 
-/// The scrubbed signature and the planned queries; nothing was sent.
-pub fn dry_run_markdown(report: &Report) -> String {
-    let mut out = String::from("**Dry Run** — nothing was sent.\n");
-    out.push_str(&signature_lines(&report.signature));
-    out.push_str("\n**Planned Queries:**\n");
-    for (i, query) in report.queries.iter().enumerate() {
+/// What was replaced, by kind. Kinds with nothing to report are left out.
+fn redactions(stats: &ScrubStats) -> String {
+    let kinds = [
+        (stats.local_paths, "local path", "local paths"),
+        (stats.secrets, "secret", "secrets"),
+        (stats.ip_addresses, "IP address", "IP addresses"),
+        (stats.internal_hosts, "internal host", "internal hosts"),
+        (stats.hex_addresses, "memory address", "memory addresses"),
+        (stats.emails, "email address", "email addresses"),
+        (stats.usernames, "user name", "user names"),
+        (stats.project_names, "project name", "project names"),
+        (
+            stats.personal,
+            "personal or data value",
+            "personal or data values",
+        ),
+        (stats.uuids, "UUID", "UUIDs"),
+        (stats.timestamps, "timestamp", "timestamps"),
+        (stats.pids, "process ID", "process IDs"),
+    ];
+    let list: String = kinds
+        .iter()
+        .filter(|(n, ..)| *n > 0)
+        .map(|(n, one, many)| format!("- {n} {}\n", if *n == 1 { one } else { many }))
+        .collect();
+    if list.is_empty() {
+        "- nothing matched the scrubber's patterns\n".into()
+    } else {
+        list
+    }
+}
+
+/// The three blocks of a dry run. `field` bounds the free text in the signature.
+fn dry_run_body(report: &Report, field: usize, domains: bool) -> String {
+    let signature = &report.signature;
+    let mut out = String::from("**Dry Run** — nothing was sent.\n\n**1. Redacted**\n");
+    out.push_str(&redactions(&report.scrub_stats));
+
+    let language = match signature.language {
+        Language::JsTs => "JS/TS",
+        Language::Python => "Python",
+        Language::Unknown => "unknown",
+    };
+    out.push_str(&format!("\n**2. Signature**\n- language: {language}\n"));
+    if let Some(error_code) = &signature.error_code {
+        out.push_str(&format!("- error code: {}\n", code(error_code)));
+    }
+    let packages: Vec<String> = signature
+        .upstream_targets
+        .iter()
+        .map(|t| code(&t.label()))
+        .collect();
+    let packages = if packages.is_empty() {
+        "none found".into()
+    } else {
+        packages.join(", ")
+    };
+    out.push_str(&format!("- package: {packages}\n"));
+    out.push_str(&format!(
+        "- message: {}\n",
+        code(&truncate_chars(&signature.core_message, field))
+    ));
+    if let Some(root) = &signature.root_cause {
         out.push_str(&format!(
-            "{}. `[{}]` {} _({})_\n",
-            i + 1,
-            query.lane.label(),
-            code(&query.query),
-            query.include_domains.join(", ")
+            "- root cause: {}\n",
+            code(&truncate_chars(root, field))
         ));
     }
-    let footer = format!(
-        "\n_Privacy Audit: 0 network calls_\n_Local: {}_\n",
-        scrub_summary(&report.scrub_stats)
-    );
+
+    out.push_str("\n**3. Outbound queries**\n");
+    if report.queries.is_empty() {
+        out.push_str("None: nothing searchable is left after scrubbing.\n");
+        return out;
+    }
+    out.push_str("A live run sends exactly these to api.exa.ai.\n");
+    for (i, query) in report.queries.iter().enumerate() {
+        out.push_str(&format!(
+            "{}. `[{}]` {}\n",
+            i + 1,
+            query.lane.label(),
+            code(&query.query)
+        ));
+        if domains {
+            out.push_str(&format!("   _{}_\n", query.include_domains.join(", ")));
+        }
+    }
+    out
+}
+
+/// The redactions, the signature and the planned queries; nothing was sent.
+pub fn dry_run_markdown(report: &Report) -> String {
+    const FOOTER: &str = "\n_Privacy Audit: 0 network calls_\n";
+    // A preview that lost part of a query must say so.
+    const CUT: &str = "\n(cut to fit max_tokens: raise it to see every query)\n";
     // The audit line is never the part that gets cut.
     let room = report
         .max_tokens
         .saturating_mul(4)
-        .saturating_sub(footer.chars().count());
-    truncate_chars(&out, room) + &footer
+        .saturating_sub(FOOTER.chars().count());
+    for (field, domains) in [(usize::MAX, true), (120, true), (120, false)] {
+        let body = dry_run_body(report, field, domains);
+        if body.chars().count() <= room {
+            return body + FOOTER;
+        }
+    }
+    let body = dry_run_body(report, 120, false);
+    truncate_chars(&body, room.saturating_sub(CUT.chars().count())) + CUT + FOOTER
 }
 
 #[derive(Serialize)]

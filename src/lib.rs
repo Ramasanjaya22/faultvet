@@ -6,7 +6,9 @@
 pub mod ansi;
 pub mod capture;
 pub mod cli;
+pub mod client_config;
 pub mod distill;
+pub mod doctor;
 pub mod dossier;
 pub mod mcp;
 pub mod output;

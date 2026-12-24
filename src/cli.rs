@@ -25,7 +25,25 @@ pub enum Command {
     /// Print the bundled Agent Skill to stdout
     PrintSkill,
     /// Print an MCP config snippet for this executable to stdout
-    PrintConfig,
+    PrintConfig {
+        /// The application the snippet is for
+        #[arg(long, value_enum, default_value_t = Client::Generic)]
+        client: Client,
+    },
+    /// Check the local setup; reads only, makes no network calls
+    Doctor {
+        /// Project directory to look for the skill in [default: current]
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum Client {
+    Generic,
+    Cursor,
+    Claude,
+    Opencode,
 }
 
 #[derive(Debug, Args)]

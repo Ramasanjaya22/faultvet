@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::distill::{self, LangHint};
-use crate::dossier::{self, Dossier};
+use crate::dossier::{self, Dossier, LaneFailure};
 use crate::output::{self, Report};
 use crate::scrub::Scrubber;
 use crate::search::exa::ExaProvider;
@@ -84,8 +84,35 @@ pub fn prepare(request: &Request, scrubber: Scrubber) -> Result<Report, InputErr
 pub enum SearchError {
     #[error("nothing searchable is left after scrubbing; read the log locally")]
     NothingToSearch,
-    #[error("every search lane failed, so upstream is unknown ({0})")]
+    /// Two lines: what happened, then what to do.
+    #[error("{0}")]
     AllLanesFailed(String),
+}
+
+/// Words the failure that all the lanes share, if they share one.
+fn all_lanes_failed(failures: &[LaneFailure]) -> String {
+    let every = |marker: &str| failures.iter().all(|f| f.error.contains(marker));
+    let (what, action) = if every("HTTP 429") {
+        ("Exa rate limited the search", "Retry shortly")
+    } else if every("HTTP 401") || every("HTTP 403") {
+        ("Exa rejected the API key", "Check EXA_API_KEY")
+    } else if every("HTTP 402") {
+        ("Exa refused the search", "Check the Exa account's credits")
+    } else if every("timed out") {
+        ("Exa did not answer in time", "Retry")
+    } else if every("Exa request failed") {
+        ("Could not reach api.exa.ai", "Check the network or proxy")
+    } else {
+        ("Every search lane failed", "Retry")
+    };
+    let detail = failures
+        .first()
+        .map_or("", |f| f.error.as_str())
+        .replace(['\r', '\n'], " ");
+    format!(
+        "{what}, so upstream is unknown ({detail}).\n\
+         {action}, or run with --dry-run (MCP: dry_run: true) to see the queries without any network call."
+    )
 }
 
 /// The networked half: sends the planned queries and builds the evidence.
@@ -100,12 +127,8 @@ pub async fn investigate(
     let results = search::fan_out(provider, &report.queries, timeout).await;
     let dossier = dossier::build(&report.signature, results, &report.scrubber);
     if dossier.lane_failures.len() == dossier.lanes_queried {
-        let why: Vec<String> = dossier
-            .lane_failures
-            .iter()
-            .map(|f| format!("{}: {}", f.lane.label(), f.error))
-            .collect();
-        return Err(SearchError::AllLanesFailed(why.join("; ")));
+        let why = all_lanes_failed(&dossier.lane_failures);
+        return Err(SearchError::AllLanesFailed(why));
     }
     Ok(dossier)
 }

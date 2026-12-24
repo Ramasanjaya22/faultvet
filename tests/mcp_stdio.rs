@@ -9,6 +9,10 @@ use serde_json::{json, Value};
 const LOG: &str = include_str!("fixtures/node_missing.txt");
 
 fn run(args: &[&str], stdin: &[u8]) -> Output {
+    run_with_key(args, stdin, None)
+}
+
+fn run_with_key(args: &[&str], stdin: &[u8], key: Option<&str>) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_faultvet"));
     command
         .args(args)
@@ -18,6 +22,9 @@ fn run(args: &[&str], stdin: &[u8]) -> Output {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(key) = key {
+        command.env("EXA_API_KEY", key);
+    }
     let mut child = command.spawn().unwrap();
     let mut pipe = child.stdin.take().unwrap();
     let input = stdin.to_vec();
@@ -249,4 +256,120 @@ fn print_config_is_valid_json_for_this_executable() {
     assert!(command.is_absolute() && command.exists());
     assert_eq!(server["args"], json!(["mcp"]));
     assert!(server["env"]["EXA_API_KEY"].is_string());
+}
+
+#[test]
+fn print_config_has_the_shape_each_client_reads() {
+    let secret = "not-a-real-key-0123456789";
+    for (client, env, destination) in [
+        ("generic", "<your-exa-api-key>", "MCP client"),
+        ("cursor", "${env:EXA_API_KEY}", ".cursor/mcp.json"),
+        ("claude", "${EXA_API_KEY:-}", ".mcp.json"),
+        ("opencode", "{env:EXA_API_KEY}", "opencode.json"),
+    ] {
+        let output = run_with_key(&["print-config", "--client", client], b"", Some(secret));
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(!stdout.contains(secret) && !stderr.contains(secret));
+        assert!(stderr.contains(destination), "{client}: {stderr}");
+        let config: Value = serde_json::from_str(&stdout).unwrap();
+        let exe = env!("CARGO_BIN_EXE_faultvet");
+        if client == "opencode" {
+            let server = &config["mcp"]["faultvet"];
+            assert_eq!(server["type"], "local");
+            assert_eq!(server["command"], json!([exe, "mcp"]));
+            assert_eq!(server["environment"]["EXA_API_KEY"], env);
+        } else {
+            let server = &config["mcpServers"]["faultvet"];
+            assert_eq!(server["command"], exe);
+            assert_eq!(server["args"], json!(["mcp"]));
+            assert_eq!(server["env"]["EXA_API_KEY"], env);
+            let kind = (client != "generic").then_some("stdio");
+            assert_eq!(server["type"].as_str(), kind);
+        }
+    }
+}
+
+#[test]
+fn doctor_reports_the_setup_without_the_key_or_any_write() {
+    let project = std::env::temp_dir().join(format!("faultvet-doctor-{}", std::process::id()));
+    let folder = project.join(".claude/skills/faultvet");
+    std::fs::create_dir_all(&folder).unwrap();
+    let doctor = |key: Option<&str>| {
+        let args = ["doctor", "--cwd", project.to_str().unwrap()];
+        let output = run_with_key(&args, b"", key);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let text = doctor(None);
+    assert!(text.contains("EXA_API_KEY: not set"), "{text}");
+    assert!(text.contains("Local pipeline: "), "{text}");
+    assert!(text.contains(".claude/skills: not installed"), "{text}");
+    assert!(text.contains(".agents/skills: no folder"), "{text}");
+    assert!(
+        text.contains("print-skill > .claude/skills/faultvet/SKILL.md"),
+        "{text}"
+    );
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(&project).unwrap().count(), 1);
+
+    let secret = "not-a-real-key-0123456789";
+    let text = doctor(Some(secret));
+    assert!(text.contains("EXA_API_KEY: set\n"), "{text}");
+    assert!(!text.contains(secret), "{text}");
+    // A config reference that no client expanded is not a key.
+    let text = doctor(Some("${EXA_API_KEY}"));
+    assert!(text.contains("EXA_API_KEY: not set"), "{text}");
+
+    let file = folder.join("SKILL.md");
+    std::fs::write(&file, include_str!("../skills/faultvet/SKILL.md")).unwrap();
+    let text = doctor(None);
+    assert!(text.contains("installed, same as this binary's"), "{text}");
+    assert!(!text.contains("To install it"), "{text}");
+    std::fs::write(&file, "an older copy\n").unwrap();
+    let text = doctor(None);
+    assert!(text.contains("installed, differs"), "{text}");
+
+    std::fs::remove_dir_all(&project).unwrap();
+}
+
+#[test]
+fn a_dry_run_has_three_blocks_and_keeps_its_audit_line() {
+    for budget in ["1200", "200"] {
+        let args = ["diagnose", "--dry-run", "--max-tokens", budget];
+        let output = run(&args, LOG.as_bytes());
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        let at = |part: &str| {
+            text.find(part)
+                .unwrap_or_else(|| panic!("no {part:?} in {text}"))
+        };
+        assert!(at("**1. Redacted**") < at("**2. Signature**"));
+        assert!(at("**2. Signature**") < at("**3. Outbound queries**"));
+        assert!(text
+            .trim_end()
+            .ends_with("_Privacy Audit: 0 network calls_"));
+        assert!(text.chars().count() <= budget.parse::<usize>().unwrap() * 4 + 1);
+        assert!(!text.lines().any(|line| line.starts_with('|')), "{text}");
+    }
+}
+
+#[test]
+fn a_missing_key_is_two_lines_that_offer_the_dry_run() {
+    for key in [None, Some("${EXA_API_KEY}")] {
+        let output = run_with_key(&["diagnose"], LOG.as_bytes(), key);
+        assert!(!output.status.success());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(stderr.trim_end().lines().count(), 2, "{stderr}");
+        assert!(stderr.contains("--dry-run"), "{stderr}");
+    }
+    let replies = session(&[call(1, json!({ "stderr": LOG }))]);
+    assert_eq!(
+        text(&replies[0]).lines().count(),
+        2,
+        "{}",
+        text(&replies[0])
+    );
 }
