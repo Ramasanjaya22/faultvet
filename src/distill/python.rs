@@ -355,12 +355,15 @@ pub fn is_distribution_name(name: &str) -> bool {
 }
 
 fn symbols_in(message: &str) -> Vec<String> {
+    // The length limit is applied below: `\w{1,60}` in the pattern takes tens of
+    // milliseconds to compile.
     let quoted = regex!(
-        r#"(?:cannot import name|has no attribute|unexpected keyword argument|name) '([A-Za-z_]\w{1,60})'|`([A-Za-z_][\w.]{1,60})(?:\(\))?`"#
+        r#"(?:cannot import name|has no attribute|unexpected keyword argument|name) '([A-Za-z_]\w+)'|`([A-Za-z_][\w.]+)(?:\(\))?`"#
     );
     quoted
         .captures_iter(message)
         .filter_map(|c| c.get(1).or_else(|| c.get(2)))
+        .filter(|m| m.as_str().chars().count() <= super::MAX_SYMBOL_CHARS)
         .map(|m| m.as_str().to_string())
         .collect()
 }

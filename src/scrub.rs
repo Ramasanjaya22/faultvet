@@ -366,7 +366,8 @@ fn token_shapes(text: &str, stats: &mut ScrubStats) -> String {
         // A webhook address is itself the credential.
         r"|\bhooks\.slack\.com/[A-Za-z0-9_/\-]+",
         r"|\bdiscord(?:app)?\.com/api/webhooks/[A-Za-z0-9_/\-]+",
-        r"|\bSG\.[\w\-]{16,}\.[\w\-]{16,}",
+        // SendGrid. The minimum length is ASCII: `\w{16,}` is slow to compile.
+        r"|\bSG\.[A-Za-z0-9_\-]{16,}[\w\-]*\.[A-Za-z0-9_\-]{16,}[\w\-]*",
         r"|\beyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]*",
     ));
     let text = replace_counted(text, shaped, &mut stats.secrets, |_| Some(SECRET.into()));

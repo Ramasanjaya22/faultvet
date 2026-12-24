@@ -356,3 +356,21 @@ fn bun_unresolved_import_after_a_colon() {
         &["hono"],
     );
 }
+
+#[test]
+fn symbol_names_are_length_limited() {
+    let (short, long) = ("q".repeat(61), "z".repeat(62));
+    let s = signature(&format!(
+        "TypeError: x is wrong near `{short}` and `{long}`\n    at main (file:///app/x.js:1:1)\n"
+    ));
+    assert!(s.symbols.contains(&short), "{s:?}");
+    assert!(!s.symbols.contains(&long), "{s:?}");
+}
+
+#[test]
+fn sendgrid_keys_are_redacted() {
+    let key = format!("SG.{}.{}é", "aB3_".repeat(6), "cD4-".repeat(10));
+    let (scrubbed, _) = Scrubber::new().scrub(&format!("Error: mail failed with {key} set"));
+    assert!(!scrubbed.contains("aB3_"), "{scrubbed}");
+    assert!(!scrubbed.contains("cD4-"), "{scrubbed}");
+}

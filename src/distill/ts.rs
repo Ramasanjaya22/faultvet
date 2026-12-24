@@ -470,13 +470,16 @@ fn symbols_in(message: &str) -> Vec<String> {
         "function",
         "Error",
     ];
+    // The length limit is applied below: a bounded repeat of `\w` takes tens of
+    // milliseconds to compile.
     let pattern = regex!(concat!(
-        r#"[`'"]([A-Za-z_$][\w$.]{1,60})(?:<[^`'"]*>)?(?:\(\))?[`'"]"#,
-        r"|\b([A-Za-z_$][\w$.]{1,60}) is not (?:a function|a constructor|defined|iterable)",
+        r#"[`'"]([A-Za-z_$][\w$.]+)(?:<[^`'"]*>)?(?:\(\))?[`'"]"#,
+        r"|\b([A-Za-z_$][\w$.]+) is not (?:a function|a constructor|defined|iterable)",
     ));
     pattern
         .captures_iter(message)
         .filter_map(|c| c.get(1).or_else(|| c.get(2)))
+        .filter(|m| m.as_str().chars().count() <= super::MAX_SYMBOL_CHARS)
         .map(|m| m.as_str().trim_end_matches('.').to_string())
         .filter(|s| !NOISE.contains(&s.as_str()))
         .collect()

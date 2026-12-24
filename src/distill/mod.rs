@@ -16,6 +16,8 @@ pub mod version;
 /// Longest error headline kept, in bytes (so never more characters either).
 pub const MAX_MESSAGE_BYTES: usize = 180;
 pub const MAX_SYMBOLS: usize = 3;
+/// A longer name is left out: it is usually a chain of private identifiers.
+pub(crate) const MAX_SYMBOL_CHARS: usize = 61;
 pub const MAX_TARGETS: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
