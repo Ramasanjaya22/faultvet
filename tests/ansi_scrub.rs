@@ -43,7 +43,9 @@ fn every_fixture_comes_out_without_escapes() {
         colored += usize::from(text.contains('\x1b'));
         let plain = ansi::strip(&text);
         assert!(!plain.contains('\x1b'));
-        assert!(plain.chars().all(|c| !c.is_control() || c == '\n' || c == '\t'));
+        assert!(plain
+            .chars()
+            .all(|c| !c.is_control() || c == '\n' || c == '\t'));
     }
     assert!(colored >= 15, "fixtures should be real colored output");
 }
@@ -63,8 +65,14 @@ fn every_fixture_comes_out_without_local_paths() {
 #[test]
 fn unix_and_macos_paths() {
     assert_no_leak(&[
-        ("at /home/alice/projects/secret-app/src/index.ts:4:2", &["alice", "secret-app", "projects"]),
-        ("open '/Users/bob.smith/Desktop/Client X/a.py'", &["bob", "Desktop", "Client X"]),
+        (
+            "at /home/alice/projects/secret-app/src/index.ts:4:2",
+            &["alice", "secret-app", "projects"],
+        ),
+        (
+            "open '/Users/bob.smith/Desktop/Client X/a.py'",
+            &["bob", "Desktop", "Client X"],
+        ),
         ("ENOENT: /root/.ssh/id_rsa", &["/root", ".ssh", "id_rsa"]),
         ("cwd=/tmp/build-acme-7f/x.log", &["acme"]),
         ("log at /var/lib/acme/app.log.", &["acme"]),
@@ -75,10 +83,16 @@ fn unix_and_macos_paths() {
         ("/workspaces/acme-monorepo/packages/x", &["acme-monorepo"]),
         ("/custom-mount/acme/x.py", &["acme", "custom-mount"]),
         ("gcc -I/home/alice/inc -L/home/alice/lib", &["alice"]),
-        ("PATH=/home/alice/bin:/home/alice/.cargo/bin", &["alice", ".cargo"]),
+        (
+            "PATH=/home/alice/bin:/home/alice/.cargo/bin",
+            &["alice", ".cargo"],
+        ),
         ("~/work/acme/main.py and $HOME/acme/x", &["acme", "work"]),
         ("~carol/notes.txt", &["carol", "notes"]),
-        ("alice@devbox:~/acme$ npm run build", &["alice", "devbox", "acme"]),
+        (
+            "alice@devbox:~/acme$ npm run build",
+            &["alice", "devbox", "acme"],
+        ),
     ]);
 }
 
@@ -86,14 +100,32 @@ fn unix_and_macos_paths() {
 fn windows_paths() {
     assert_no_leak(&[
         (r"C:\Users\alice\acme\src\index.ts", &["alice", "acme"]),
-        (r"C:\Users\John Smith\My Projects\acme app\a.js:3:1", &["John", "Smith", "Projects", "acme"]),
-        (r#"  File "C:\Users\Mary O'Brien\proj\a.py", line 3"#, &["Mary", "Brien", "proj"]),
-        (r"d:/work/acme/node_modules/next/dist/x.js", &["work", "acme"]),
-        (r"C:\\Users\\alice\\AppData\\Local\\Temp\\x", &["alice", "AppData"]),
-        (r"\\fileserver\team-share\acme\build.log", &["fileserver", "team-share", "acme"]),
+        (
+            r"C:\Users\John Smith\My Projects\acme app\a.js:3:1",
+            &["John", "Smith", "Projects", "acme"],
+        ),
+        (
+            r#"  File "C:\Users\Mary O'Brien\proj\a.py", line 3"#,
+            &["Mary", "Brien", "proj"],
+        ),
+        (
+            r"d:/work/acme/node_modules/next/dist/x.js",
+            &["work", "acme"],
+        ),
+        (
+            r"C:\\Users\\alice\\AppData\\Local\\Temp\\x",
+            &["alice", "AppData"],
+        ),
+        (
+            r"\\fileserver\team-share\acme\build.log",
+            &["fileserver", "team-share", "acme"],
+        ),
         (r"\\?\C:\Users\alice\acme", &["alice", "acme"]),
         (r"%USERPROFILE%\acme\x and $env:APPDATA\acme\y", &["acme"]),
-        ("/mnt/c/Users/John Smith/acme/a.ts", &["John", "Smith", "acme"]),
+        (
+            "/mnt/c/Users/John Smith/acme/a.ts",
+            &["John", "Smith", "acme"],
+        ),
         ("/c/Users/alice/acme/a.ts", &["alice", "acme"]),
     ]);
 }
@@ -102,10 +134,19 @@ fn windows_paths() {
 fn url_like_paths() {
     assert_no_leak(&[
         ("at file:///home/alice/acme/x.mjs:3:1", &["alice", "acme"]),
-        ("file:///C:/Users/John%20Smith/acme/x.js", &["John", "Smith", "acme"]),
-        ("webpack://acme-shop/./src/secret/page.tsx?1a2b", &["acme", "secret"]),
+        (
+            "file:///C:/Users/John%20Smith/acme/x.js",
+            &["John", "Smith", "acme"],
+        ),
+        (
+            "webpack://acme-shop/./src/secret/page.tsx?1a2b",
+            &["acme", "secret"],
+        ),
         ("webpack-internal:///(rsc)/./app/acme/page.js", &["acme"]),
-        ("at http://localhost:5173/@fs/home/alice/acme/x.js", &["alice", "acme"]),
+        (
+            "at http://localhost:5173/@fs/home/alice/acme/x.js",
+            &["alice", "acme"],
+        ),
         ("vscode://file/home/alice/acme", &["alice", "acme"]),
         ("?file=%2Fhome%2Falice%2Facme", &["alice", "acme"]),
     ]);
@@ -114,16 +155,28 @@ fn url_like_paths() {
 #[test]
 fn non_ascii_paths() {
     assert_no_leak(&[
-        ("/home/иван/проекты/секрет/main.py", &["иван", "проекты", "секрет"]),
-        ("/Users/José Müller/código/acme/a.ts:1:2", &["José", "Müller", "código", "acme"]),
-        (r"C:\Users\山田太郎\プロジェクト\x.ts", &["山田", "プロジェクト"]),
+        (
+            "/home/иван/проекты/секрет/main.py",
+            &["иван", "проекты", "секрет"],
+        ),
+        (
+            "/Users/José Müller/código/acme/a.ts:1:2",
+            &["José", "Müller", "código", "acme"],
+        ),
+        (
+            r"C:\Users\山田太郎\プロジェクト\x.ts",
+            &["山田", "プロジェクト"],
+        ),
     ]);
 }
 
 #[test]
 fn relative_project_paths() {
     assert_no_leak(&[
-        ("src/billing/invoice.ts(3,4): error TS2322", &["billing", "invoice"]),
+        (
+            "src/billing/invoice.ts(3,4): error TS2322",
+            &["billing", "invoice"],
+        ),
         ("./app/acme/page.js", &["acme"]),
         ("at packages/acme-core/src/index.ts:1:1", &["acme-core"]),
         ("Import trace: ../../secret-client/a.js", &["secret-client"]),
@@ -136,8 +189,14 @@ fn package_tails_survive_but_nothing_above_them() {
         "at /home/alice/acme/node_modules/@scope/pkg/dist/index.js:10:5\n\
          File \"/home/alice/.venvs/acme/lib/python3.12/site-packages/pydantic/main.py\", line 2",
     );
-    assert!(out.contains("<LOCAL_PATH>/node_modules/@scope/pkg/dist/index.js:10:5"), "{out}");
-    assert!(out.contains("<LOCAL_PATH>/site-packages/pydantic/main.py"), "{out}");
+    assert!(
+        out.contains("<LOCAL_PATH>/node_modules/@scope/pkg/dist/index.js:10:5"),
+        "{out}"
+    );
+    assert!(
+        out.contains("<LOCAL_PATH>/site-packages/pydantic/main.py"),
+        "{out}"
+    );
     assert!(!out.contains("alice") && !out.contains("acme"), "{out}");
     assert_eq!(stats.local_paths, 2);
 }
@@ -158,15 +217,24 @@ fn workspace_root_and_home_are_removed_even_with_spaces() {
 fn private_addresses_and_hosts() {
     assert_no_leak(&[
         ("connect ECONNREFUSED 10.1.2.3:5432", &["10.1.2.3"]),
-        ("from 172.16.0.9 and 172.31.255.1", &["172.16.0.9", "172.31.255.1"]),
+        (
+            "from 172.16.0.9 and 172.31.255.1",
+            &["172.16.0.9", "172.31.255.1"],
+        ),
         ("http://192.168.1.20:3000/api", &["192.168.1.20"]),
         ("listening on 127.0.0.1:8080", &["127.0.0.1"]),
         ("connect ECONNREFUSED ::1:5432", &["::1"]),
         ("fe80::1ff:fe23:4567:890a%eth0", &["fe80", "4567"]),
         ("[fd12:3456:789a::1]:443", &["fd12", "789a"]),
         ("::ffff:192.168.0.1", &["192.168"]),
-        ("public 8.8.8.8 and 2001:db8:85a3::8a2e:370:7334", &["8.8.8.8", "85a3"]),
-        ("getaddrinfo ENOTFOUND db.prod.internal", &["db.prod", ".internal"]),
+        (
+            "public 8.8.8.8 and 2001:db8:85a3::8a2e:370:7334",
+            &["8.8.8.8", "85a3"],
+        ),
+        (
+            "getaddrinfo ENOTFOUND db.prod.internal",
+            &["db.prod", ".internal"],
+        ),
         ("http://build.acme.corp/x and nas.local", &["acme", "nas."]),
         ("link/ether 3c:22:fb:aa:10:9f", &["3c:22", "10:9f"]),
     ]);
@@ -179,10 +247,28 @@ fn hex_uuids_timestamps_and_pids() {
          request 550e8400-e29b-41d4-a716-446655440000 at 2026-01-31T13:45:12.123+07:00\n\
          [12:01:59] worker pid=48213 (node:9921) process id 77",
     );
-    for leak in ["7ffee3", "DEADBEEF", "550e8400", "2026-01-31", "13:45", "12:01:59", "48213", "9921", " 77"] {
+    for leak in [
+        "7ffee3",
+        "DEADBEEF",
+        "550e8400",
+        "2026-01-31",
+        "13:45",
+        "12:01:59",
+        "48213",
+        "9921",
+        " 77",
+    ] {
         assert!(!out.contains(leak), "{leak}: {out}");
     }
-    assert_eq!((stats.hex_addresses, stats.uuids, stats.timestamps, stats.pids), (2, 1, 2, 3));
+    assert_eq!(
+        (
+            stats.hex_addresses,
+            stats.uuids,
+            stats.timestamps,
+            stats.pids
+        ),
+        (2, 1, 2, 3)
+    );
 }
 
 #[test]
@@ -195,7 +281,10 @@ fn credentials() {
         join("github_", "pat_11ABCDEFG0abcdefghij_KLMNOPqrstuv"),
         join("exa_", "9f8e7d6c5b4a39281706"),
         join("AKIA", "IOSFODNN7EXAMPLE"),
-        join("eyJhbGciOiJIUzI1NiJ9.", "eyJzdWIiOiIxIn0.dozjgNryP4J3jVmNHl0w5N"),
+        join(
+            "eyJhbGciOiJIUzI1NiJ9.",
+            "eyJzdWIiOiIxIn0.dozjgNryP4J3jVmNHl0w5N",
+        ),
         join("npm_", "abcdefghijklmnopqrstuvwxyz0123456789"),
         join("xoxb-", "1234567890-abcdefghij"),
         join("sk_live_", "4eC39HqLyjWZp7dX"),
@@ -206,30 +295,60 @@ fn credentials() {
         assert!(stats.secrets >= 1, "{token}");
     }
     assert_no_leak(&[
-        ("Authorization: Bearer abc123.def456-ghi", &["abc123", "def456"]),
+        (
+            "Authorization: Bearer abc123.def456-ghi",
+            &["abc123", "def456"],
+        ),
         ("got bearer ZXhhbXBsZXRva2Vu from server", &["ZXhhbXBs"]),
         ("x-api-key: 1234abcd5678", &["1234abcd"]),
-        ("postgres://admin:hunter2@10.0.0.5:5432/db", &["hunter2", "admin:"]),
-        ("https://oauth2:tok3nvalue@gitlab.example.com/a.git", &["tok3nvalue", "oauth2"]),
-        ("password=hunter2&token=zzz111&api_key=k3y", &["hunter2", "zzz111", "k3y"]),
+        (
+            "postgres://admin:hunter2@10.0.0.5:5432/db",
+            &["hunter2", "admin:"],
+        ),
+        (
+            "https://oauth2:tok3nvalue@gitlab.example.com/a.git",
+            &["tok3nvalue", "oauth2"],
+        ),
+        (
+            "password=hunter2&token=zzz111&api_key=k3y",
+            &["hunter2", "zzz111", "k3y"],
+        ),
         ("DB_PASSWORD='correct horse'", &["correct", "horse"]),
         ("FOO_SECRET=s3cr3tvalue MY_TOKEN=abc", &["s3cr3t", "=abc"]),
-        (r#"{"apiKey": "live-9a8b7c", "client_secret":"qqq"}"#, &["9a8b7c", "qqq"]),
+        (
+            r#"{"apiKey": "live-9a8b7c", "client_secret":"qqq"}"#,
+            &["9a8b7c", "qqq"],
+        ),
         ("mysql --password hunter2 -h db", &["hunter2"]),
         ("curl -u alice:hunter2 https://example.com", &["hunter2"]),
-        ("-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAK\n-----END RSA PRIVATE KEY-----", &["MIIEpA"]),
+        (
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAK\n-----END RSA PRIVATE KEY-----",
+            &["MIIEpA"],
+        ),
         ("digest 9b74c9897bac770ffc029102a200c5de", &["9b74c9897bac"]),
-        ("key wJalrXUtnFEMI7MDENG8bPxRfiCYzEXAMPLEKEY12", &["wJalrXUtnFEMI"]),
+        (
+            "key wJalrXUtnFEMI7MDENG8bPxRfiCYzEXAMPLEKEY12",
+            &["wJalrXUtnFEMI"],
+        ),
         ("contact jane.doe+ci@acme-corp.io", &["jane", "acme-corp"]),
-        ("git@github.com:acme/private-repo.git", &["private-repo", "acme"]),
-        ("git+ssh://git@git.acme.io/team/lib.git#v1", &["acme", "team/lib"]),
+        (
+            "git@github.com:acme/private-repo.git",
+            &["private-repo", "acme"],
+        ),
+        (
+            "git+ssh://git@git.acme.io/team/lib.git#v1",
+            &["acme", "team/lib"],
+        ),
     ]);
 }
 
 #[test]
 fn a_secret_split_by_escapes_is_still_caught() {
     let (out, _) = scrub("token=\x1b[31mhunter\x1b[0m2abc and /home/al\u{200b}ice/x");
-    assert!(!out.contains("hunter") && !out.contains("2abc") && !out.contains("ice/x"), "{out}");
+    assert!(
+        !out.contains("hunter") && !out.contains("2abc") && !out.contains("ice/x"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -253,9 +372,8 @@ fn ordinary_error_text_is_left_alone() {
 
 #[test]
 fn scrubbing_is_idempotent() {
-    let (once, _) = scrub(
-        "/home/alice/a/node_modules/x/y.js token=abc123def 10.0.0.1 alice@b.io 0xdeadbeef",
-    );
+    let (once, _) =
+        scrub("/home/alice/a/node_modules/x/y.js token=abc123def 10.0.0.1 alice@b.io 0xdeadbeef");
     let (twice, stats) = scrub(&once);
     assert_eq!(once, twice);
     assert_eq!(stats, ScrubStats::default());
@@ -270,7 +388,11 @@ fn input_is_capped_at_the_tail_without_partial_lines() {
     let tail = capture::tail_str(&input, capture::MAX_INPUT_BYTES);
     assert!(tail.len() <= capture::MAX_INPUT_BYTES);
     // The cut landed inside the secret line, so the whole line went.
-    assert!(!tail.contains("abcdef") && !tail.contains("123456"), "{}", &tail[..40]);
+    assert!(
+        !tail.contains("abcdef") && !tail.contains("123456"),
+        "{}",
+        &tail[..40]
+    );
     let read = capture::read_tail(input.as_bytes(), capture::MAX_INPUT_BYTES).unwrap();
     assert!(read.len() <= capture::MAX_INPUT_BYTES && !read.contains("123456"));
 }
@@ -304,9 +426,70 @@ fn queries_carry_nothing_local() {
     assert_eq!(report.queries.len(), 3);
     for query in &report.queries {
         let text = query.query.to_lowercase();
-        for leak in ["acme", "ledger", "hunter2", "alice", "internal", "faultvet-queries", "<", "/tmp"] {
+        for leak in [
+            "acme",
+            "ledger",
+            "hunter2",
+            "alice",
+            "internal",
+            "faultvet-queries",
+            "<",
+            "/tmp",
+        ] {
             assert!(!text.contains(leak), "{leak} in {text}");
         }
     }
     assert!(report.signature.upstream_targets.is_empty());
+}
+
+#[test]
+fn json_escaped_slashes_do_not_hide_a_path() {
+    assert_no_leak(&[(
+        r#"{"path":"\/home\/zedquill\/topsecret\/a.js"}"#,
+        &["zedquill", "topsecret"],
+    )]);
+}
+
+#[test]
+fn signatures_webhooks_and_registry_tokens_are_removed() {
+    assert_no_leak(&[
+        (
+            "https://b.example.com/f?v=1&sig=hunter2zed",
+            &["hunter2zed"],
+        ),
+        ("X-Amz-Signature=deadbeefzed&x=1", &["deadbeefzed"]),
+        ("/callback?code=hunter2zed", &["hunter2zed"]),
+        ("dckr_pat_abcdefghijklmnopqrstuvw", &["abcdefghij"]),
+        (
+            "POST https://hooks.slack.com/services/T000ZED/B000ZED/hunter2zed failed",
+            &["hunter2zed", "T000ZED"],
+        ),
+        (
+            "https://discord.com/api/webhooks/123456/hunter2zed",
+            &["hunter2zed"],
+        ),
+    ]);
+}
+
+#[test]
+fn file_transfer_urls_printed_users_and_connection_strings_are_removed() {
+    assert_no_leak(&[
+        (
+            "sftp://zedquill@files.zedcorp.io/home/zedquill/topsecret",
+            &["zedquill", "zedcorp", "topsecret"],
+        ),
+        ("smb://fileserver.zedcorp.io/topsecret", &["topsecret"]),
+        (
+            "env={'HOME': '/home/zed', 'USER': 'zedquill'}",
+            &["zedquill"],
+        ),
+        (
+            "USERNAME=zedquill USERDOMAIN=ZEDCORP COMPUTERNAME=ZEDBOX",
+            &["zedquill", "zedcorp", "zedbox"],
+        ),
+        (
+            "Server=zeddb;Database=topsecret;User Id=zedquill;Password=hunter2zed;",
+            &["zeddb", "topsecret", "zedquill", "hunter2zed"],
+        ),
+    ]);
 }

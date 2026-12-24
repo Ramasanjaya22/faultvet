@@ -147,7 +147,9 @@ fn exceptions<'a>(lines: &[&'a str]) -> Vec<Exception<'a>> {
     }
 
     // No traceback header: pytest's `E   Error: …`, or a bare `SyntaxError:`.
-    let typed = regex!(r"^(?:E\s+)?(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*(?:Error|Exception|Exit|Interrupt|Group)\b:?");
+    let typed = regex!(
+        r"^(?:E\s+)?(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*(?:Error|Exception|Exit|Interrupt|Group)\b:?"
+    );
     let hit = lines.iter().rposition(|l| typed.is_match(l));
     if let Some(at) = hit {
         let frames = lines[..at].to_vec();
@@ -166,7 +168,8 @@ fn parse<'a>(lines: &[&'a str], at: usize, frames: Vec<&'a str>) -> Option<Excep
             line
         }
     });
-    let caps = regex!(r"^((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)(?::[ \t]?(.*))?$").captures(line.trim_end())?;
+    let caps =
+        regex!(r"^((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)(?::[ \t]?(.*))?$").captures(line.trim_end())?;
     let class = caps[1].rsplit('.').next()?.to_string();
     let mut message = caps.get(2).map_or("", |m| m.as_str()).trim().to_string();
 
@@ -194,7 +197,10 @@ fn parse<'a>(lines: &[&'a str], at: usize, frames: Vec<&'a str>) -> Option<Excep
 pub(crate) fn without_input_values(message: &str) -> String {
     let bracket = regex!(r"[ \t]*\[type=\w+.*$");
     let message = bracket.replace(message, "");
-    regex!(r"input_value=.*$").replace(&message, "").trim().to_string()
+    regex!(r"input_value=.*$")
+        .replace(&message, "")
+        .trim()
+        .to_string()
 }
 
 fn site_package(line: &str) -> Option<String> {
@@ -219,12 +225,51 @@ fn named_modules(message: &str) -> Vec<String> {
 
 fn add(packages: &mut Vec<String>, module: &str) {
     const STDLIB: &[&str] = &[
-        "abc", "argparse", "ast", "asyncio", "builtins", "collections", "concurrent", "contextlib",
-        "csv", "ctypes", "dataclasses", "datetime", "email", "enum", "functools", "http",
-        "importlib", "inspect", "io", "itertools", "json", "logging", "math", "multiprocessing",
-        "os", "pathlib", "pickle", "re", "shutil", "socket", "sqlite3", "ssl", "string",
-        "subprocess", "sys", "tempfile", "threading", "time", "tomllib", "typing", "unittest",
-        "urllib", "uuid", "xml", "zipfile",
+        "abc",
+        "argparse",
+        "ast",
+        "asyncio",
+        "builtins",
+        "collections",
+        "concurrent",
+        "contextlib",
+        "csv",
+        "ctypes",
+        "dataclasses",
+        "datetime",
+        "email",
+        "enum",
+        "functools",
+        "http",
+        "importlib",
+        "inspect",
+        "io",
+        "itertools",
+        "json",
+        "logging",
+        "math",
+        "multiprocessing",
+        "os",
+        "pathlib",
+        "pickle",
+        "re",
+        "shutil",
+        "socket",
+        "sqlite3",
+        "ssl",
+        "string",
+        "subprocess",
+        "sys",
+        "tempfile",
+        "threading",
+        "time",
+        "tomllib",
+        "typing",
+        "unittest",
+        "urllib",
+        "uuid",
+        "xml",
+        "zipfile",
     ];
     if STDLIB.contains(&module) {
         return;
@@ -244,7 +289,9 @@ pub fn is_distribution_name(name: &str) -> bool {
 }
 
 fn symbols_in(message: &str) -> Vec<String> {
-    let quoted = regex!(r#"(?:cannot import name|has no attribute|unexpected keyword argument|name) '([A-Za-z_]\w{1,60})'|`([A-Za-z_][\w.]{1,60})(?:\(\))?`"#);
+    let quoted = regex!(
+        r#"(?:cannot import name|has no attribute|unexpected keyword argument|name) '([A-Za-z_]\w{1,60})'|`([A-Za-z_][\w.]{1,60})(?:\(\))?`"#
+    );
     quoted
         .captures_iter(message)
         .filter_map(|c| c.get(1).or_else(|| c.get(2)))
@@ -287,7 +334,8 @@ fn resolver(log: &str) -> Option<Distilled> {
             .map(|c| c[1].to_string());
         ("ResolutionImpossible", c[1].to_string(), cause)
     } else if let Some(c) =
-        regex!(r"(?m)^ERROR: (Could not find a version that satisfies the requirement \S+)").captures(log)
+        regex!(r"(?m)^ERROR: (Could not find a version that satisfies the requirement \S+)")
+            .captures(log)
     {
         ("NoMatchingDistribution", c[1].to_string(), None)
     } else if log.contains("externally-managed-environment") {
@@ -296,12 +344,11 @@ fn resolver(log: &str) -> Option<Distilled> {
             "pip refused to install: externally-managed-environment (PEP 668)".to_string(),
             None,
         )
-    } else if let Some(c) =
-        regex!(r"(?m)^[ \t]*(?:×|error:)[ \t]*(Failed to (?:build|download|prepare)[^\n]+)$").captures(log)
-    {
-        ("BuildFailed", c[1].to_string(), None)
     } else {
-        return None;
+        let c =
+            regex!(r"(?m)^[ \t]*(?:×|error:)[ \t]*(Failed to (?:build|download|prepare)[^\n]+)$")
+                .captures(log)?;
+        ("BuildFailed", c[1].to_string(), None)
     };
 
     let requirement = regex!(concat!(
@@ -309,7 +356,10 @@ fn resolver(log: &str) -> Option<Distilled> {
         r"|\b([A-Za-z][\w.\-]*)(?:\[[\w,\-]+\])?[ \t]?(?:==|>=|<=|~=|!=|<|>)[ \t]?\d",
     ));
     let mut packages = Vec::new();
-    for text in [Some(message.as_str()), cause.as_deref()].into_iter().flatten() {
+    for text in [Some(message.as_str()), cause.as_deref()]
+        .into_iter()
+        .flatten()
+    {
         for c in requirement.captures_iter(text) {
             let Some(name) = c.get(1).or_else(|| c.get(2)) else {
                 continue;

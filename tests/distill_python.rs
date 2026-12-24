@@ -1,8 +1,8 @@
 //! Real colored stderr from Python, pip and uv, with fake user names and paths.
 
+use faultvet::ansi;
 use faultvet::distill::{distill, ErrorSignature, LangHint, Language};
 use faultvet::scrub::Scrubber;
-use faultvet::ansi;
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -67,9 +67,17 @@ fn pydantic_moved_symbol() {
 #[test]
 fn chained_by_direct_cause() {
     let s = fixture!("py_chained");
-    assert_signature(&s, "SyncError", "sync failed for host", &["requests", "urllib3"]);
+    assert_signature(
+        &s,
+        "SyncError",
+        "sync failed for host",
+        &["requests", "urllib3"],
+    );
     assert!(
-        s.root_cause.as_deref().unwrap().contains("Connection refused"),
+        s.root_cause
+            .as_deref()
+            .unwrap()
+            .contains("Connection refused"),
         "{s:?}"
     );
 }
@@ -78,7 +86,11 @@ fn chained_by_direct_cause() {
 fn raised_while_handling_another() {
     let s = fixture!("py_during");
     assert_signature(&s, "ValueError", "invalid literal for int()", &[]);
-    assert!(s.root_cause.as_deref().unwrap().starts_with("JSONDecodeError"));
+    assert!(s
+        .root_cause
+        .as_deref()
+        .unwrap()
+        .starts_with("JSONDecodeError"));
 }
 
 #[test]
@@ -112,7 +124,12 @@ fn torch_frames_in_site_packages_skip_the_stdlib() {
          \x20   return F.linear(input, self.weight, self.bias)\n\
          RuntimeError: mat1 and mat2 shapes cannot be multiplied (4x8 and 4x2)\n",
     );
-    assert_signature(&s, "RuntimeError", "shapes cannot be multiplied", &["torch"]);
+    assert_signature(
+        &s,
+        "RuntimeError",
+        "shapes cannot be multiplied",
+        &["torch"],
+    );
 }
 
 #[test]
@@ -132,5 +149,8 @@ fn a_hint_overrides_detection() {
     let (log, _) = Scrubber::new().scrub("KeyError: 'id'");
     assert_eq!(distill(&log, LangHint::Python).language, Language::Python);
     assert_eq!(distill(&log, LangHint::Ts).language, Language::JsTs);
-    assert_eq!(distill("segfault", LangHint::Auto).language, Language::Unknown);
+    assert_eq!(
+        distill("segfault", LangHint::Auto).language,
+        Language::Unknown
+    );
 }

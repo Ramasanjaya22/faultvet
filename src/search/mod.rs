@@ -16,6 +16,8 @@ use serde::Serialize;
 use crate::distill::{truncate_chars, ErrorSignature, Language, VersionSource};
 use crate::scrub::Scrubber;
 
+pub mod exa;
+
 /// Time each lane gets before the others are returned without it.
 pub const LANE_TIMEOUT: Duration = Duration::from_secs(8);
 /// Results requested from each lane.

@@ -20,10 +20,42 @@ macro_rules! regex {
 }
 
 const NODE_BUILTINS: &[&str] = &[
-    "assert", "async_hooks", "buffer", "child_process", "cluster", "console", "crypto", "dgram",
-    "dns", "events", "fs", "http", "http2", "https", "inspector", "module", "net", "os", "path",
-    "perf_hooks", "process", "punycode", "querystring", "readline", "repl", "stream",
-    "string_decoder", "timers", "tls", "tty", "url", "util", "v8", "vm", "worker_threads", "zlib",
+    "assert",
+    "async_hooks",
+    "buffer",
+    "child_process",
+    "cluster",
+    "console",
+    "crypto",
+    "dgram",
+    "dns",
+    "events",
+    "fs",
+    "http",
+    "http2",
+    "https",
+    "inspector",
+    "module",
+    "net",
+    "os",
+    "path",
+    "perf_hooks",
+    "process",
+    "punycode",
+    "querystring",
+    "readline",
+    "repl",
+    "stream",
+    "string_decoder",
+    "timers",
+    "tls",
+    "tty",
+    "url",
+    "util",
+    "v8",
+    "vm",
+    "worker_threads",
+    "zlib",
 ];
 
 /// Their frames show who reported a failure, not what failed.
@@ -113,10 +145,11 @@ fn find_headline(log: &str) -> Headline {
 fn typescript(log: &str) -> Option<Headline> {
     let caps = regex!(r"(?m)\b(TS\d{4,5}):[ \t]*(.+)$").captures(log)?;
     let message = caps[2].to_string();
-    let specifiers = regex!(r#"(?:Cannot find module|Module|declaration file for module) '"?([^'"]+)"?'"#)
-        .captures_iter(&message)
-        .map(|c| c[1].to_string())
-        .collect();
+    let specifiers =
+        regex!(r#"(?:Cannot find module|Module|declaration file for module) '"?([^'"]+)"?'"#)
+            .captures_iter(&message)
+            .map(|c| c[1].to_string())
+            .collect();
     let symbols = regex!(r"(?:no exported member|Property|Cannot find name) '([^']+)'")
         .captures_iter(&message)
         .map(|c| c[1].to_string())
@@ -186,8 +219,9 @@ fn bundler(log: &str) -> Option<Headline> {
 
 /// `Error [ERR_X]: message`
 fn node_coded(log: &str) -> Option<Headline> {
-    let caps = regex!(r"(?m)^[ \t]*(?:Uncaught )?\w*(?:Error|Exception) \[(ERR_[A-Z0-9_]+)\]:[ \t]*(.+)$")
-        .captures(log)?;
+    let caps =
+        regex!(r"(?m)^[ \t]*(?:Uncaught )?\w*(?:Error|Exception) \[(ERR_[A-Z0-9_]+)\]:[ \t]*(.+)$")
+            .captures(log)?;
     let message = caps[2].to_string();
     let specifiers = regex!(r#"(?:Package subpath|require\(\) of ES Module|Cannot use)[^\n]*"#)
         .find(&message)
@@ -219,7 +253,8 @@ fn typed(log: &str) -> Option<Headline> {
             .unwrap_or("")
             .to_string();
     }
-    let code = system_code(log).or_else(|| (class != "Error" && class != "Type error").then(|| class.clone()));
+    let code = system_code(log)
+        .or_else(|| (class != "Error" && class != "Type error").then(|| class.clone()));
     let message = if class == "Error" {
         message
     } else {
@@ -347,8 +382,21 @@ fn framework(log: &str, message: &str) -> Option<String> {
 
 fn symbols_in(message: &str) -> Vec<String> {
     const NOISE: &[&str] = &[
-        "string", "number", "boolean", "object", "undefined", "null", "never", "any", "unknown",
-        "void", "exports", "imports", "default", "function", "Error",
+        "string",
+        "number",
+        "boolean",
+        "object",
+        "undefined",
+        "null",
+        "never",
+        "any",
+        "unknown",
+        "void",
+        "exports",
+        "imports",
+        "default",
+        "function",
+        "Error",
     ];
     let pattern = regex!(concat!(
         r#"[`'"]([A-Za-z_$][\w$.]{1,60})(?:<[^`'"]*>)?(?:\(\))?[`'"]"#,

@@ -1,10 +1,14 @@
 //! capture -> strip ANSI -> scrub -> distill -> plan -> search -> dossier.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::distill::{self, version, LangHint};
-use crate::output::Report;
+use crate::dossier::{self, Dossier};
+use crate::output::{self, Report};
 use crate::scrub::Scrubber;
+use crate::search::exa::ExaProvider;
+use crate::search::{SearchProvider, LANE_TIMEOUT};
 use crate::{ansi, capture, search};
 
 pub const DEFAULT_MAX_TOKENS: usize = 1200;
@@ -82,6 +86,57 @@ pub fn prepare(request: &Request, scrubber: Scrubber) -> Result<Report, InputErr
         scrub_stats,
         max_tokens: request.max_tokens,
         scrubber,
+    })
+}
+
+/// Why there is no dossier. An unanswered search must never read as "nothing
+/// found upstream".
+#[derive(Debug, thiserror::Error)]
+pub enum SearchError {
+    #[error("nothing searchable is left after scrubbing; read the log locally")]
+    NothingToSearch,
+    #[error("every search lane failed, so upstream is unknown ({0})")]
+    AllLanesFailed(String),
+}
+
+/// The networked half: sends the planned queries and builds the evidence.
+pub async fn investigate(
+    report: &Report,
+    provider: &dyn SearchProvider,
+    timeout: Duration,
+) -> Result<Dossier, SearchError> {
+    if report.queries.is_empty() {
+        return Err(SearchError::NothingToSearch);
+    }
+    let results = search::fan_out(provider, &report.queries, timeout).await;
+    let dossier = dossier::build(&report.signature, results, &report.scrubber);
+    if dossier.lane_failures.len() == dossier.lanes_queried {
+        let why: Vec<String> = dossier
+            .lane_failures
+            .iter()
+            .map(|f| format!("{}: {}", f.lane.label(), f.error))
+            .collect();
+        return Err(SearchError::AllLanesFailed(why.join("; ")));
+    }
+    Ok(dossier)
+}
+
+/// The whole run as the CLI and the MCP tool see it.
+pub async fn diagnose(request: &Request, dry_run: bool, json: bool) -> anyhow::Result<String> {
+    let report = prepare_local(request)?;
+    if dry_run {
+        return Ok(if json {
+            output::dry_run_json(&report)
+        } else {
+            output::dry_run_markdown(&report)
+        });
+    }
+    let provider = ExaProvider::from_env()?;
+    let dossier = investigate(&report, &provider, LANE_TIMEOUT).await?;
+    Ok(if json {
+        output::json(&report, &dossier)
+    } else {
+        output::markdown(&report, &dossier)
     })
 }
 

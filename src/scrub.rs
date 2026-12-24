@@ -47,11 +47,47 @@ impl ScrubStats {
 
 /// Account names too common to redact as bare words.
 const GENERIC_NAMES: &[&str] = &[
-    "admin", "administrator", "app", "apps", "build", "builder", "bun", "ci", "code", "data",
-    "debian", "default", "dev", "developer", "docker", "git", "guest", "home", "jenkins",
-    "localhost", "name", "next", "node", "npm", "nobody", "public", "python", "react", "root",
-    "runner", "shared", "test", "ubuntu", "user", "username", "users", "vagrant", "vite", "web",
-    "work", "www",
+    "admin",
+    "administrator",
+    "app",
+    "apps",
+    "build",
+    "builder",
+    "bun",
+    "ci",
+    "code",
+    "data",
+    "debian",
+    "default",
+    "dev",
+    "developer",
+    "docker",
+    "git",
+    "guest",
+    "home",
+    "jenkins",
+    "localhost",
+    "name",
+    "next",
+    "node",
+    "npm",
+    "nobody",
+    "public",
+    "python",
+    "react",
+    "root",
+    "runner",
+    "shared",
+    "test",
+    "ubuntu",
+    "user",
+    "username",
+    "users",
+    "vagrant",
+    "vite",
+    "web",
+    "work",
+    "www",
 ];
 
 /// Holds what is known about this machine so it can be removed literally.
@@ -117,6 +153,8 @@ impl Scrubber {
 
     pub fn scrub(&self, input: &str) -> (String, ScrubStats) {
         let mut stats = ScrubStats::default();
+        // JSON writes `/` as `\/`, which would hide a path from every rule below.
+        let input = &input.replace(r"\/", "/");
         let mut names = self.names.clone();
         paths::collect_user_names(input, &mut |name| {
             if name.chars().count() >= 3 && !is_generic(name) {
@@ -235,6 +273,10 @@ fn token_shapes(text: &str, stats: &mut ScrubStats) -> String {
         r"|\bhf_[A-Za-z0-9]{30,}",
         r"|\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}",
         r"|\bwhsec_[A-Za-z0-9]{8,}",
+        r"|\bdckr_pat_[A-Za-z0-9_\-]{10,}",
+        // A webhook address is itself the credential.
+        r"|\bhooks\.slack\.com/[A-Za-z0-9_/\-]+",
+        r"|\bdiscord(?:app)?\.com/api/webhooks/[A-Za-z0-9_/\-]+",
         r"|\bSG\.[\w\-]{16,}\.[\w\-]{16,}",
         r"|\beyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]*",
     ));
@@ -258,7 +300,9 @@ fn token_shapes(text: &str, stats: &mut ScrubStats) -> String {
 /// Git remotes and URLs that point inside a private network.
 fn private_urls(text: &str, stats: &mut ScrubStats) -> String {
     // `url_secrets` has already replaced any `user@`.
-    let vcs = regex!(r#"(?i)\b(?:git\+[a-z]+|ssh|git)://(?:<SECRET>@)?[^\s"'`<>)\]]+"#);
+    let vcs = regex!(
+        r#"(?i)\b(?:git\+[a-z]+|ssh|git|sftp|ftps?|smb|scp|rsync|nfs)://(?:<SECRET>@)?[^\s"'`<>)\]]+"#
+    );
     let text = replace_counted(text, vcs, &mut stats.internal_hosts, |_| {
         Some("<PRIVATE_REPO>".into())
     });
@@ -271,12 +315,29 @@ fn private_urls(text: &str, stats: &mut ScrubStats) -> String {
     );
     replace_counted(&text, url, &mut stats.internal_hosts, |c| {
         let scheme = c[1].to_ascii_lowercase();
-        if matches!(scheme.as_str(), "file" | "webpack" | "webpack-internal" | "turbopack" | "vscode" | "vscode-remote" | "rsc") {
+        if matches!(
+            scheme.as_str(),
+            "file"
+                | "webpack"
+                | "webpack-internal"
+                | "turbopack"
+                | "vscode"
+                | "vscode-remote"
+                | "rsc"
+        ) {
             return None;
         }
         let database = matches!(
             scheme.as_str(),
-            "postgres" | "postgresql" | "mysql" | "mongodb" | "mongodb+srv" | "redis" | "rediss" | "amqp" | "amqps"
+            "postgres"
+                | "postgresql"
+                | "mysql"
+                | "mongodb"
+                | "mongodb+srv"
+                | "redis"
+                | "rediss"
+                | "amqp"
+                | "amqps"
         );
         let host = c[3].trim_matches(['[', ']']).to_ascii_lowercase();
         (database || is_private_host(&host))
@@ -299,9 +360,17 @@ fn is_private_host(host: &str) -> bool {
     // A single label (`db`, `redis`) only resolves on a private network.
     !host.starts_with('<')
         && (!host.contains('.')
-            || [".local", ".internal", ".corp", ".lan", ".intranet", ".localdomain", ".home.arpa"]
-                .iter()
-                .any(|suffix| host.ends_with(suffix)))
+            || [
+                ".local",
+                ".internal",
+                ".corp",
+                ".lan",
+                ".intranet",
+                ".localdomain",
+                ".home.arpa",
+            ]
+            .iter()
+            .any(|suffix| host.ends_with(suffix)))
 }
 
 fn is_private_v6(ip: &Ipv6Addr) -> bool {
@@ -325,13 +394,27 @@ fn assignments(text: &str, stats: &mut ScrubStats) -> String {
     let text = replace_counted(text, pair, &mut stats.secrets, |c| {
         let key = c["key"].to_ascii_lowercase();
         let value = c["value"].trim_matches(['"', '\'', '`']);
-        if value.is_empty() || value.starts_with('=') || is_placeholder(value) || is_type_word(value)
+        if value.is_empty()
+            || value.starts_with('=')
+            || is_placeholder(value)
+            || is_type_word(value)
         {
             return None;
         }
         let strong = [
-            "password", "passwd", "passphrase", "pwd", "secret", "apikey", "api_key", "api-key",
-            "access_key", "accesskey", "private_key", "privatekey", "credential",
+            "password",
+            "passwd",
+            "passphrase",
+            "pwd",
+            "secret",
+            "apikey",
+            "api_key",
+            "api-key",
+            "access_key",
+            "accesskey",
+            "private_key",
+            "privatekey",
+            "credential",
         ]
         .iter()
         .any(|word| key.contains(word));
@@ -346,6 +429,28 @@ fn assignments(text: &str, stats: &mut ScrubStats) -> String {
     let text = replace_counted(&text, flag, &mut stats.secrets, |c| {
         Some(format!("{}{SECRET}", &c[1]))
     });
+    let signature = regex!(
+        r#"(?i)((?:[?&](?:sig|signature|key|code)|\bx-(?:amz|goog)-signature)=)([^\s&#"'<>]+)"#
+    );
+    let text = replace_counted(&text, signature, &mut stats.secrets, |c| {
+        Some(format!("{}{SECRET}", &c[1]))
+    });
+    // The other fields of a line that carries a connection string password.
+    let connection = regex!(
+        r"(?im)^[^\n]*\b(?:password|pwd)=[^\n]*;[^\n]*$|^[^\n]*;[ \t]*(?:password|pwd)=[^\n]*$"
+    );
+    let field = regex!(
+        r#"(?i)\b((?:user id|uid|user|server|data source|host|database|initial catalog)=)([^;"'\n<]+)"#
+    );
+    let mut fields = 0;
+    let text = connection
+        .replace_all(&text, |line: &Captures| {
+            replace_counted(&line[0], field, &mut fields, |c| {
+                Some(format!("{}{SECRET}", &c[1]))
+            })
+        })
+        .into_owned();
+    stats.secrets += fields;
     let curl_user = regex!(r#"((?:^|[ \t])(?:-u|--user)[ \t]+)[^\s:"'<]+:[^\s"']+"#);
     replace_counted(&text, curl_user, &mut stats.secrets, |c| {
         Some(format!("{}{SECRET}", &c[1]))
@@ -361,8 +466,24 @@ fn is_placeholder(value: &str) -> bool {
 fn is_type_word(value: &str) -> bool {
     let value = value.trim_end_matches([':', '.', '|', '?']);
     [
-        "string", "number", "boolean", "undefined", "null", "none", "any", "unknown", "never",
-        "str", "int", "bytes", "object", "field", "optional", "secretstr", "required", "missing",
+        "string",
+        "number",
+        "boolean",
+        "undefined",
+        "null",
+        "none",
+        "any",
+        "unknown",
+        "never",
+        "str",
+        "int",
+        "bytes",
+        "object",
+        "field",
+        "optional",
+        "secretstr",
+        "required",
+        "missing",
     ]
     .iter()
     .any(|word| value.eq_ignore_ascii_case(word))
@@ -375,6 +496,13 @@ fn identities(text: &str, stats: &mut ScrubStats) -> String {
         // `pkg@1.0.0-rc.beta` is a version specifier, not an address.
         let first = c[1].split('.').next().unwrap_or("");
         (!first.bytes().all(|b| b.is_ascii_digit())).then(|| "<EMAIL>".into())
+    });
+    // `USER=name` in a printed environment, often from another machine.
+    let variable = regex!(
+        r#"\b((?:USER|USERNAME|LOGNAME|USERDOMAIN|COMPUTERNAME|HOSTNAME)["']?[ \t]*[=:][ \t]*["']?)[^\s"',;&\\}\]<>]+"#
+    );
+    let text = replace_counted(&text, variable, &mut stats.usernames, |c| {
+        Some(format!("{}<USER>", &c[1]))
     });
     let prompt = regex!(r"\b[\p{L}\p{N}_.\-]+@[\p{L}\p{N}_.\-]+(:(?:[~/]|<LOCAL_PATH>))");
     replace_counted(&text, prompt, &mut stats.usernames, |c| {
@@ -390,7 +518,9 @@ fn run_identifiers(text: &str, stats: &mut ScrubStats) -> String {
     );
     let text = replace_counted(&text, iso, &mut stats.timestamps, |_| Some("<TIME>".into()));
     let clock = regex!(r"\b\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?(?:[ \t]?[AP]M)?\b");
-    let text = replace_counted(&text, clock, &mut stats.timestamps, |_| Some("<TIME>".into()));
+    let text = replace_counted(&text, clock, &mut stats.timestamps, |_| {
+        Some("<TIME>".into())
+    });
     let pid = regex!(r"(?i)\b(ppid|pid|process(?: id)?)([ \t]*[:=#]?[ \t]*)\d{2,10}\b");
     let text = replace_counted(&text, pid, &mut stats.pids, |c| {
         Some(format!("{}{}<PID>", &c[1], &c[2]))
@@ -404,16 +534,22 @@ fn run_identifiers(text: &str, stats: &mut ScrubStats) -> String {
 /// IP addresses, MAC addresses, internal host names and pointer values.
 fn network(text: &str, stats: &mut ScrubStats) -> String {
     let mac = regex!(r"(?i)\b[0-9a-f]{2}(?:[:\-][0-9a-f]{2}){5}\b");
-    let text = replace_counted(text, mac, &mut stats.hex_addresses, |_| Some("<MAC>".into()));
+    let text = replace_counted(text, mac, &mut stats.hex_addresses, |_| {
+        Some("<MAC>".into())
+    });
     let text = ipv6(&text, stats);
     let text = ipv4(&text, stats);
     let text = hosts(&text, stats);
     let hex = regex!(r"0[xX][0-9a-fA-F]{6,}");
-    replace_counted(&text, hex, &mut stats.hex_addresses, |_| Some("<ADDR>".into()))
+    replace_counted(&text, hex, &mut stats.hex_addresses, |_| {
+        Some("<ADDR>".into())
+    })
 }
 
 fn ipv6(text: &str, stats: &mut ScrubStats) -> String {
-    let candidate = regex!(r"[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:(?:\.\d{1,3}){3})?(?:%[0-9A-Za-z]+)?");
+    let candidate = regex!(
+        r"[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:(?:\.\d{1,3}){3})?(?:%[0-9A-Za-z]+)?"
+    );
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     for m in candidate.find_iter(text) {
@@ -439,7 +575,8 @@ fn classify_v6(found: &str) -> Option<String> {
     let parse = |s: &str| s.split('%').next().unwrap_or("").parse::<Ipv6Addr>().ok();
     // Node prints `::1:5432`: an address followed by a port.
     if let Some((head, port)) = found.rsplit_once(':') {
-        let is_port = !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit());
+        let is_port =
+            !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit());
         if is_port && parse(head).is_some_and(|ip| is_private_v6(&ip)) {
             return Some(format!("<PRIVATE_IP>:{port}"));
         }
@@ -498,8 +635,18 @@ fn hosts(text: &str, stats: &mut ScrubStats) -> String {
         let code = next.is_some_and(|c| matches!(c, '(' | '_' | '-'))
             || (next == Some('.') && after.next().is_some_and(char::is_alphanumeric))
             || before.is_some_and(|c| matches!(c, '.' | '_' | '/'));
-        let first = m.as_str().split('.').next().unwrap_or("").to_ascii_lowercase();
-        if code || matches!(first.as_str(), "threading" | "this" | "self" | "env" | "process") {
+        let first = m
+            .as_str()
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if code
+            || matches!(
+                first.as_str(),
+                "threading" | "this" | "self" | "env" | "process"
+            )
+        {
             continue;
         }
         out.push_str(&text[last..m.start()]);

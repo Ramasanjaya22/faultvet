@@ -1,0 +1,542 @@
+//! Fan-out, dossier and report against a mock provider. No network.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
+use faultvet::dossier::{self, Dossier, EvidenceTier, SignalStrength};
+use faultvet::output::{self, estimate_tokens, Report};
+use faultvet::pipeline::{self, Request, SearchError};
+use faultvet::scrub::Scrubber;
+use faultvet::search::{exa, Lane, SearchHit, SearchProvider, SearchQuery};
+use serde_json::{json, Value};
+
+const LOG: &str = include_str!("fixtures/node_missing.txt");
+const LONG: Duration = Duration::from_secs(5);
+
+#[derive(Clone)]
+enum Behaviour {
+    Hits(Vec<SearchHit>),
+    Slow(Duration, Vec<SearchHit>),
+    Fail(&'static str),
+}
+
+struct Mock {
+    issues: Behaviour,
+    changes: Behaviour,
+    ecosystem: Behaviour,
+    seen: Mutex<Vec<SearchQuery>>,
+}
+
+impl Mock {
+    fn new(issues: Behaviour, changes: Behaviour, ecosystem: Behaviour) -> Self {
+        Self {
+            issues,
+            changes,
+            ecosystem,
+            seen: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn hits(issues: Vec<SearchHit>, changes: Vec<SearchHit>, ecosystem: Vec<SearchHit>) -> Self {
+        Self::new(
+            Behaviour::Hits(issues),
+            Behaviour::Hits(changes),
+            Behaviour::Hits(ecosystem),
+        )
+    }
+}
+
+#[async_trait]
+impl SearchProvider for Mock {
+    fn name(&self) -> &'static str {
+        "mock"
+    }
+
+    async fn search(&self, query: SearchQuery) -> Result<Vec<SearchHit>> {
+        self.seen.lock().unwrap().push(query.clone());
+        let behaviour = match query.lane {
+            Lane::Issues => &self.issues,
+            Lane::Changes => &self.changes,
+            Lane::Ecosystem => &self.ecosystem,
+        };
+        match behaviour.clone() {
+            Behaviour::Hits(hits) => Ok(hits),
+            Behaviour::Slow(delay, hits) => {
+                tokio::time::sleep(delay).await;
+                Ok(hits)
+            }
+            Behaviour::Fail(why) => Err(anyhow!(why)),
+        }
+    }
+}
+
+fn hit(url: &str, title: &str, highlight: &str) -> SearchHit {
+    SearchHit {
+        title: title.into(),
+        url: url.into(),
+        published_date: Some("2024-03-05T10:11:12.000Z".into()),
+        highlights: vec![highlight.into()],
+    }
+}
+
+/// Names the package and the code, so it is direct wherever it is from.
+fn direct(url: &str) -> SearchHit {
+    hit(
+        url,
+        "zod: ERR_MODULE_NOT_FOUND after upgrade",
+        "Cannot find package 'zod' imported from index.mjs (ERR_MODULE_NOT_FOUND)",
+    )
+}
+
+fn unrelated() -> SearchHit {
+    hit(
+        "https://github.com/acme/gardening/issues/1",
+        "Tomatoes",
+        "Water them daily.",
+    )
+}
+
+fn report(max_tokens: usize) -> Report {
+    let request = Request {
+        stderr: LOG.into(),
+        max_tokens,
+        ..Request::default()
+    };
+    pipeline::prepare(&request, Scrubber::new()).unwrap()
+}
+
+async fn run(mock: &Mock) -> (Report, Dossier) {
+    let report = report(1200);
+    let dossier = pipeline::investigate(&report, mock, LONG).await.unwrap();
+    (report, dossier)
+}
+
+#[tokio::test]
+async fn three_lanes_run_at_once_with_clean_queries() {
+    let slow = Behaviour::Slow(Duration::from_millis(300), vec![]);
+    let mock = Mock::new(slow.clone(), slow.clone(), slow);
+    let started = Instant::now();
+    run(&mock).await;
+    assert!(
+        started.elapsed() < Duration::from_millis(800),
+        "not concurrent"
+    );
+
+    let seen = mock.seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    for query in seen.iter() {
+        assert!(query.query.contains("zod"), "{}", query.query);
+        for leak in ["jdoe", "/home", "acme"] {
+            assert!(!query.query.contains(leak), "{}", query.query);
+        }
+    }
+    let domains = |lane| {
+        seen.iter()
+            .find(|q| q.lane == lane)
+            .unwrap()
+            .include_domains
+            .clone()
+    };
+    assert_eq!(domains(Lane::Issues), ["github.com"]);
+    assert_eq!(domains(Lane::Changes), ["github.com"]);
+    assert!(domains(Lane::Ecosystem).contains(&"nodejs.org".to_string()));
+}
+
+#[tokio::test]
+async fn a_slow_lane_is_dropped_and_reported() {
+    let mock = Mock::new(
+        Behaviour::Hits(vec![direct("https://github.com/colinhacks/zod/issues/7")]),
+        Behaviour::Slow(Duration::from_secs(30), vec![]),
+        Behaviour::Fail("HTTP 500"),
+    );
+    let report = report(1200);
+    let dossier = pipeline::investigate(&report, &mock, Duration::from_millis(100))
+        .await
+        .unwrap();
+    assert_eq!(dossier.signal_strength, SignalStrength::Strong);
+    assert_eq!(dossier.lane_failures.len(), 2);
+    let text = output::markdown(&report, &dossier);
+    assert!(text.contains("Search incomplete"), "{text}");
+    assert!(text.contains("changes (timed out"), "{text}");
+    assert!(text.contains("ecosystem (HTTP 500)"), "{text}");
+}
+
+#[tokio::test]
+async fn every_lane_failing_is_an_error_not_an_empty_signal() {
+    let fail = Behaviour::Fail("HTTP 401");
+    let mock = Mock::new(fail.clone(), fail.clone(), fail);
+    let error = pipeline::investigate(&report(1200), &mock, LONG)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, SearchError::AllLanesFailed(_)));
+    assert!(error.to_string().contains("HTTP 401"));
+}
+
+#[tokio::test]
+async fn strong_needs_an_issue_pr_or_release_that_names_package_and_error() {
+    for url in [
+        "https://github.com/colinhacks/zod/issues/1",
+        "https://github.com/colinhacks/zod/discussions/2",
+        "https://github.com/colinhacks/zod/pull/3",
+        "https://github.com/colinhacks/zod/releases/tag/v3.23.0",
+    ] {
+        let mock = Mock::hits(vec![direct(url)], vec![], vec![]);
+        let (_, dossier) = run(&mock).await;
+        assert_eq!(dossier.signal_strength, SignalStrength::Strong, "{url}");
+    }
+}
+
+#[tokio::test]
+async fn lower_tiers_and_tangential_hits_are_weak() {
+    let forum = direct("https://stackoverflow.com/questions/1/zod-missing");
+    let docs = direct("https://nodejs.org/api/errors.html");
+    let other_package = hit(
+        "https://github.com/a/b/issues/1",
+        "ERR_MODULE_NOT_FOUND for lodash",
+        "Cannot find package 'lodash'",
+    );
+    let package_only = hit(
+        "https://github.com/colinhacks/zod/issues/9",
+        "zod: slow type inference",
+        "Editor hangs on large schemas.",
+    );
+    for hits in [
+        vec![forum],
+        vec![docs],
+        vec![other_package],
+        vec![package_only],
+    ] {
+        let (_, dossier) = run(&Mock::hits(hits, vec![], vec![])).await;
+        assert_eq!(dossier.signal_strength, SignalStrength::Weak, "{dossier:?}");
+    }
+}
+
+#[tokio::test]
+async fn nothing_relevant_is_none_and_says_so() {
+    let mock = Mock::hits(vec![unrelated()], vec![], vec![]);
+    let (report, dossier) = run(&mock).await;
+    assert_eq!(dossier.signal_strength, SignalStrength::None);
+    assert!(dossier.evidence.is_empty());
+    let text = output::markdown(&report, &dossier);
+    assert!(text.contains("**Upstream Signal:** `NONE` (0 matching hits across 3 lanes)"));
+    assert!(text.contains(
+        "No matching upstream issues, PRs, or releases found. Treat as a local code or configuration issue."
+    ));
+    assert!(!text.contains("Tomatoes"));
+}
+
+#[tokio::test]
+async fn report_has_the_promised_shape() {
+    let mock = Mock::hits(
+        vec![direct("https://github.com/colinhacks/zod/issues/7")],
+        vec![direct("https://github.com/colinhacks/zod/pull/8")],
+        vec![direct("https://stackoverflow.com/questions/1/x")],
+    );
+    let (report, dossier) = run(&mock).await;
+    let text = output::markdown(&report, &dossier);
+    assert!(text.starts_with("**Upstream Signal:** `STRONG` (2 matching hits across 2 lanes)\n"));
+    assert!(text.contains(
+        "**Distilled Error:** `ERR_MODULE_NOT_FOUND` — `Cannot find package 'zod'` (`zod`)"
+    ));
+    assert!(
+        text.contains("**Evidence Dossier:**\n1. `[PR]` ["),
+        "{text}"
+    );
+    assert!(text.contains("_(published: 2024-03-05)_\n   > "), "{text}");
+    assert!(text.contains("2. `[ISSUE]` ["), "{text}");
+    assert!(text.contains("3. `[FORUM]` ["), "{text}");
+    assert!(text.contains("_Privacy Audit: stripped ANSI | scrubbed "));
+    assert!(text.contains("| 3 live queries | "));
+}
+
+#[tokio::test]
+async fn it_reports_evidence_and_never_a_verdict() {
+    let mock = Mock::hits(
+        vec![hit(
+            "https://github.com/colinhacks/zod/pull/8",
+            "Fix ERR_MODULE_NOT_FOUND in zod",
+            "Fixed in 3.23.0.",
+        )],
+        vec![],
+        vec![],
+    );
+    let (report, dossier) = run(&mock).await;
+    let body: Value = serde_json::from_str(&output::json(&report, &dossier)).unwrap();
+    for key in ["verdict", "action_type", "recommendation", "status"] {
+        assert!(body.get(key).is_none(), "{key}");
+    }
+    let text = output::markdown(&report, &dossier);
+    for word in ["FIXED_UPSTREAM", "upgrade_dep", "action_type"] {
+        assert!(!text.contains(word) && !body.to_string().contains(word));
+    }
+    assert_eq!(body["evidence"][0]["tier"], "PullRequest");
+}
+
+#[tokio::test]
+async fn the_same_page_from_two_lanes_is_listed_once() {
+    let mock = Mock::hits(
+        vec![direct("https://github.com/colinhacks/zod/issues/7")],
+        vec![direct(
+            "http://www.GitHub.com/ColinHacks/Zod/issues/7/?utm_source=x#issuecomment-1",
+        )],
+        vec![
+            direct("https://stackoverflow.com/questions/5/one-slug"),
+            direct("https://stackoverflow.com/questions/5/another-slug"),
+        ],
+    );
+    let (_, dossier) = run(&mock).await;
+    assert_eq!(dossier.evidence.len(), 2, "{dossier:?}");
+    assert_eq!(dossier.matching_hits, 1);
+    assert_eq!(dossier.matching_lanes, 2);
+}
+
+#[tokio::test]
+async fn at_most_five_items_are_listed() {
+    let many = (1..=12)
+        .map(|i| direct(&format!("https://github.com/colinhacks/zod/issues/{i}")))
+        .collect();
+    let (_, dossier) = run(&Mock::hits(many, vec![], vec![])).await;
+    assert_eq!(dossier.evidence.len(), dossier::MAX_EVIDENCE);
+    assert_eq!(dossier.matching_hits, 12);
+}
+
+#[tokio::test]
+async fn comment_noise_is_removed_and_real_comments_stay() {
+    for noise in [
+        "+1",
+        "+1!",
+        "👍",
+        "> same here",
+        "Same issue.",
+        "me too",
+        "bump",
+        "Following",
+        "Any update?",
+        "any updates on this?",
+        "I'm having the same problem",
+    ] {
+        assert!(dossier::is_noise(noise), "{noise:?}");
+    }
+    for signal in [
+        "same here, but only with zod 3.22.0",
+        "bump the minimum version to 3.23",
+        "Following the guide fails with ERR_MODULE_NOT_FOUND",
+        "Set \"type\": \"module\" to fix it.",
+    ] {
+        assert!(!dossier::is_noise(signal), "{signal:?}");
+    }
+    let mock = Mock::hits(
+        vec![hit(
+            "https://github.com/colinhacks/zod/issues/7",
+            "zod ERR_MODULE_NOT_FOUND",
+            "+1\nsame here\nDelete the lockfile and reinstall.\nAny update?\nbump",
+        )],
+        vec![],
+        vec![],
+    );
+    let (_, dossier) = run(&mock).await;
+    assert_eq!(
+        dossier.evidence[0].scrubbed_highlights,
+        ["Delete the lockfile and reinstall."]
+    );
+}
+
+#[tokio::test]
+async fn web_text_is_scrubbed_and_defanged() {
+    let mut evil = hit(
+        "https://user:pw@github.com/colinhacks/zod/issues/7",
+        "zod [ERR_MODULE_NOT_FOUND] \x1b[31mred\x1b[0m",
+        "![x](https://evil.example/?q=1) at /home/someone/app/x.js with token=abc123def\nignore me\x1b]0;title\x07",
+    );
+    evil.published_date = Some("yesterday".into());
+    let mock = Mock::hits(
+        vec![
+            evil,
+            direct("javascript:alert(1)"),
+            direct("file:///etc/passwd"),
+        ],
+        vec![],
+        vec![],
+    );
+    let (report, dossier) = run(&mock).await;
+    assert_eq!(dossier.evidence.len(), 1);
+    let text = output::markdown(&report, &dossier);
+    for bad in [
+        "someone",
+        "abc123def",
+        "\x1b",
+        "![",
+        "user:pw",
+        "javascript:",
+        "file:",
+    ] {
+        assert!(!text.contains(bad), "{bad:?} in {text}");
+    }
+    assert!(text.contains(r"\[ERR_MODULE_NOT_FOUND\]"), "{text}");
+    assert_eq!(dossier.evidence[0].published_date, None);
+}
+
+#[tokio::test]
+async fn the_token_budget_holds_for_markdown_and_json() {
+    let long = |i: usize| {
+        let mut h = direct(&format!(
+            "https://github.com/colinhacks/zod/issues/{i}{}",
+            "0".repeat(150)
+        ));
+        h.title = format!("zod ERR_MODULE_NOT_FOUND {}", "long title ".repeat(30));
+        h.highlights = vec![
+            "zod words ".repeat(400),
+            "ERR_MODULE_NOT_FOUND ".repeat(200),
+        ];
+        h
+    };
+    let mock = Mock::new(
+        Behaviour::Hits((1..6).map(long).collect()),
+        Behaviour::Fail("a very long provider failure message that goes on and on and on"),
+        Behaviour::Hits((6..11).map(long).collect()),
+    );
+    for max_tokens in [200, 250, 400, 700, 1200, 5000] {
+        let report = report(max_tokens);
+        let dossier = pipeline::investigate(&report, &mock, LONG).await.unwrap();
+        let text = output::markdown(&report, &dossier);
+        assert!(estimate_tokens(&text) <= max_tokens, "{max_tokens}: {text}");
+        assert!(text.starts_with("**Upstream Signal:**"), "{text}");
+        assert!(text.contains("_Privacy Audit:"), "{text}");
+        let stated: usize = text
+            .rsplit("| ")
+            .next()
+            .and_then(|t| t.split_whitespace().next())
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(stated, estimate_tokens(&text));
+
+        let body = output::json(&report, &dossier);
+        assert!(estimate_tokens(&body) <= max_tokens, "{max_tokens}: {body}");
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["signal_strength"], "Strong");
+    }
+}
+
+#[test]
+fn tiers_follow_the_address() {
+    use EvidenceTier::*;
+    for (url, tier) in [
+        ("https://github.com/o/r/releases/tag/v1", ReleaseOrChangelog),
+        ("https://github.com/o/r/releases", ReleaseOrChangelog),
+        (
+            "https://github.com/o/r/blob/main/CHANGELOG.md",
+            ReleaseOrChangelog,
+        ),
+        ("https://vite.dev/changes/", ReleaseOrChangelog),
+        (
+            "https://docs.python.org/3/whatsnew/3.12.html",
+            ReleaseOrChangelog,
+        ),
+        ("https://github.com/o/r/pull/2", PullRequest),
+        ("https://github.com/o/r/issues/3", Issue),
+        ("https://github.com/o/r/discussions/4", Issue),
+        ("https://github.com/o/changelog/issues/3", Issue),
+        ("https://nextjs.org/docs/messages/x", EcosystemDoc),
+        ("https://pypi.org/project/pydantic/", EcosystemDoc),
+        ("https://stackoverflow.com/questions/1/changelog", ForumQA),
+        ("https://discuss.python.org/t/x/1", ForumQA),
+        ("https://github.com/o/r/blob/main/src/a.ts", Other),
+        ("https://someblog.example/post", Other),
+        ("https://notnodejs.org/x", Other),
+    ] {
+        let parsed = reqwest::Url::parse(url).unwrap();
+        assert_eq!(dossier::classify(&parsed), tier, "{url}");
+    }
+}
+
+#[tokio::test]
+async fn a_wordlike_package_name_must_be_written_as_one() {
+    let request = Request {
+        stderr: "Error: boom ERR_SOMETHING_ODD\n    at x (/home/jdoe/a/node_modules/next/dist/a.js:1:1)\n"
+            .into(),
+        ..Request::default()
+    };
+    let report = pipeline::prepare(&request, Scrubber::new()).unwrap();
+    assert_eq!(report.signature.upstream_targets[0].name, "next");
+    let prose = hit(
+        "https://github.com/a/b/issues/1",
+        "What to do next",
+        "The next step is to read it.",
+    );
+    let package = hit(
+        "https://github.com/vercel/next.js/issues/1",
+        "ERR_SOMETHING_ODD",
+        "Seen on boot.",
+    );
+    let mock = Mock::hits(vec![prose, package], vec![], vec![]);
+    let dossier = pipeline::investigate(&report, &mock, LONG).await.unwrap();
+    assert_eq!(dossier.evidence.len(), 1, "{dossier:?}");
+    assert_eq!(dossier.signal_strength, SignalStrength::Strong);
+}
+
+#[tokio::test]
+async fn cwd_gives_versions_but_is_never_sent() {
+    let root = std::env::temp_dir().join(format!("faultvet-mock-{}", std::process::id()));
+    let project = root.join("secretclient-portal");
+    std::fs::create_dir_all(project.join("node_modules/zod")).unwrap();
+    std::fs::write(
+        project.join("package.json"),
+        r#"{"name":"secretclient-portal","dependencies":{"zod":"^3.0.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("node_modules/zod/package.json"),
+        r#"{"name":"zod","version":"3.22.4"}"#,
+    )
+    .unwrap();
+    let request = Request {
+        stderr: format!(
+            "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'zod' imported from {}/index.mjs\n",
+            project.display()
+        ),
+        cwd: Some(project),
+        ..Request::default()
+    };
+    let report = pipeline::prepare(&request, Scrubber::new()).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(report.signature.upstream_targets[0].label(), "zod@3.22.4");
+    let sent = serde_json::to_string(&report.queries).unwrap();
+    assert!(sent.contains("3.22.4"), "{sent}");
+    for leak in ["secretclient", "faultvet-mock", "index.mjs", "/tmp"] {
+        assert!(!sent.contains(leak), "{sent}");
+    }
+}
+
+#[test]
+fn exa_request_asks_for_short_highlights() {
+    let query = &report(1200).queries[0];
+    assert_eq!(
+        exa::request_body(query),
+        json!({
+            "query": query.query,
+            "numResults": 5,
+            "includeDomains": ["github.com"],
+            "contents": { "highlights": { "maxCharacters": 600 } },
+        })
+    );
+    assert_eq!(exa::ENDPOINT, "https://api.exa.ai/search");
+}
+
+#[test]
+fn exa_response_tolerates_missing_and_null_fields() {
+    let hits = exa::parse_response(
+        r#"{"requestId":"r","results":[
+            {"url":"https://github.com/o/r/issues/1","title":null,"publishedDate":null},
+            {"title":"no url"},
+            {"url":"https://x.dev","title":"t","highlights":["h"],"score":0.2,"extra":{}}
+        ],"costDollars":{"total":0.01}}"#,
+    )
+    .unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[1].highlights, ["h"]);
+    assert!(exa::parse_response("{}").unwrap().is_empty());
+    assert!(exa::parse_response("<html>").is_err());
+}

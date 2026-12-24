@@ -123,10 +123,16 @@ pub fn detect(log: &str) -> Language {
             (r#"(?m)^\s*File "[^"\n]+", line \d+"#, 6),
             (r"site-packages/|dist-packages/", 5),
             (r"No solution found when resolving dependencies", 10),
-            (r"ResolutionImpossible|Could not find a version that satisfies|metadata-generation-failed", 10),
+            (
+                r"ResolutionImpossible|Could not find a version that satisfies|metadata-generation-failed",
+                10,
+            ),
             (r"externally-managed-environment|ERROR: Cannot install ", 8),
             (r"(?m)^E\s+\w*(?:Error|Exception)\b", 4),
-            (r"\b(?:ModuleNotFoundError|ImportError|KeyError|ValueError|AttributeError|IndentationError)\b", 4),
+            (
+                r"\b(?:ModuleNotFoundError|ImportError|KeyError|ValueError|AttributeError|IndentationError)\b",
+                4,
+            ),
             (r"\bpytest\b|\bpip\b|\buv\b|\.py\b", 2),
         ])
     });
@@ -135,9 +141,15 @@ pub fn detect(log: &str) -> Language {
             (r"\bTS\d{4}\b", 10),
             (r"node_modules/", 5),
             (r"(?m)^\s+at .+(?::\d+:\d+\)?|\(native\))", 6),
-            (r"node:internal|node:async_hooks|bun:main|Node\.js v\d|Bun v\d", 8),
+            (
+                r"node:internal|node:async_hooks|bun:main|Node\.js v\d|Bun v\d",
+                8,
+            ),
             (r"\bERR_[A-Z_]+\b", 6),
-            (r"\[vite\]|\bvite v\d|Rollup|\besbuild\b|\[ERROR\]|webpack|Next\.js|next build|Turbopack|Failed to compile", 6),
+            (
+                r"\[vite\]|\bvite v\d|Rollup|\besbuild\b|\[ERROR\]|webpack|Next\.js|next build|Turbopack|Failed to compile",
+                6,
+            ),
             (r"Module not found|Cannot find (?:module|package)", 4),
             (r"\.(?:tsx?|jsx?|mjs|cjs)\b", 2),
         ])
@@ -234,7 +246,10 @@ pub fn headline(message: &str) -> String {
     });
     let joined = message.split_whitespace().collect::<Vec<_>>().join(" ");
     let cleaned = TRAILING_PATH.replace_all(&joined, "");
-    truncate_chars(cleaned.trim().trim_end_matches([':', ';', ',']), MAX_MESSAGE_CHARS)
+    truncate_chars(
+        cleaned.trim().trim_end_matches([':', ';', ',']),
+        MAX_MESSAGE_CHARS,
+    )
 }
 
 /// Cuts on a character boundary and marks the cut, staying within `max`.

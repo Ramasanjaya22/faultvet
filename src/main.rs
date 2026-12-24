@@ -4,9 +4,9 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::Parser;
 
+use faultvet::capture;
 use faultvet::cli::{Cli, Command, DiagnoseArgs};
 use faultvet::pipeline::{self, Request};
-use faultvet::{capture, output};
 
 fn main() -> ExitCode {
     match run(Cli::parse()) {
@@ -38,13 +38,15 @@ fn diagnose(args: DiagnoseArgs) -> Result<()> {
         lang: args.lang.into(),
         max_tokens: args.max_tokens,
     };
-    let report = pipeline::prepare_local(&request)?;
-    anyhow::ensure!(args.dry_run, "live search is not implemented yet");
-    emit(&if args.json {
-        output::dry_run_json(&report)
-    } else {
-        output::dry_run_markdown(&report)
-    })
+    let text = runtime()?.block_on(pipeline::diagnose(&request, args.dry_run, args.json))?;
+    emit(&text)
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("starting the async runtime")
 }
 
 /// A reader that went away is not an error.

@@ -1,0 +1,552 @@
+//! Turns search hits into evidence: URL dedupe, noise filtering and objective
+//! tiering, all in memory. It reports what matches; it never says what to do.
+
+use std::cmp::Reverse;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use reqwest::Url;
+use serde::Serialize;
+
+use crate::ansi;
+use crate::distill::{truncate_chars, ErrorSignature};
+use crate::scrub::Scrubber;
+use crate::search::{without_placeholders, Lane, LaneResult, SearchHit};
+
+pub const MAX_EVIDENCE: usize = 5;
+const MAX_TITLE_CHARS: usize = 120;
+const MAX_HIGHLIGHT_CHARS: usize = 300;
+const MAX_HIGHLIGHTS: usize = 2;
+const MAX_URL_CHARS: usize = 300;
+
+/// What kind of page a hit is, judged by its address alone. Declared in the
+/// order evidence is listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum EvidenceTier {
+    ReleaseOrChangelog,
+    PullRequest,
+    Issue,
+    EcosystemDoc,
+    ForumQA,
+    /// None of the above, such as a source file or a blog.
+    Other,
+}
+
+impl EvidenceTier {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ReleaseOrChangelog => "RELEASE",
+            Self::PullRequest => "PR",
+            Self::Issue => "ISSUE",
+            Self::EcosystemDoc => "DOC",
+            Self::ForumQA => "FORUM",
+            Self::Other => "PAGE",
+        }
+    }
+
+    /// The tiers that can make a signal strong.
+    fn is_upstream(self) -> bool {
+        matches!(
+            self,
+            Self::ReleaseOrChangelog | Self::PullRequest | Self::Issue
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum SignalStrength {
+    Strong,
+    Weak,
+    None,
+}
+
+impl SignalStrength {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Strong => "STRONG",
+            Self::Weak => "WEAK",
+            Self::None => "NONE",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Evidence {
+    pub tier: EvidenceTier,
+    pub title: String,
+    pub url: String,
+    /// `YYYY-MM-DD`
+    pub published_date: Option<String>,
+    pub matched_terms: Vec<String>,
+    pub scrubbed_highlights: Vec<String>,
+    /// Names both the primary package and the error.
+    pub direct: bool,
+    #[serde(skip)]
+    pub lanes: Vec<Lane>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LaneFailure {
+    pub lane: Lane,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Dossier {
+    pub signal_strength: SignalStrength,
+    /// Direct issue, PR and release hits when `Strong`; related hits when
+    /// `Weak`. Counted before the evidence cap.
+    pub matching_hits: usize,
+    /// Lanes those hits came from.
+    pub matching_lanes: usize,
+    pub evidence: Vec<Evidence>,
+    pub lanes_queried: usize,
+    pub lane_failures: Vec<LaneFailure>,
+}
+
+pub fn build(signature: &ErrorSignature, results: Vec<LaneResult>, scrubber: &Scrubber) -> Dossier {
+    let lanes_queried = results.len();
+    let mut lane_failures = Vec::new();
+    // Keyed by canonical URL, in arrival order.
+    let mut merged: Vec<(String, Url, SearchHit, Vec<Lane>)> = Vec::new();
+    for result in results {
+        let hits = match result.outcome {
+            Ok(hits) => hits,
+            Err(error) => {
+                let (error, _) = scrubber.scrub(&error);
+                lane_failures.push(LaneFailure {
+                    lane: result.lane,
+                    error: truncate_chars(&error, 120),
+                });
+                continue;
+            }
+        };
+        for hit in hits {
+            let Some(url) = web_url(&hit.url) else {
+                continue;
+            };
+            let key = canonical_url(&url);
+            match merged.iter_mut().find(|(k, ..)| *k == key) {
+                Some((_, _, first, lanes)) => {
+                    first.highlights.extend(hit.highlights);
+                    if first.published_date.is_none() {
+                        first.published_date = hit.published_date;
+                    }
+                    if !lanes.contains(&result.lane) {
+                        lanes.push(result.lane);
+                    }
+                }
+                None => merged.push((key, url, hit, vec![result.lane])),
+            }
+        }
+    }
+
+    let terms = Terms::of(signature);
+    let mut evidence: Vec<Evidence> = merged
+        .into_iter()
+        .filter_map(|(_, url, hit, lanes)| {
+            let highlights = clean_highlights(&hit.highlights, scrubber);
+            let title = clean_text(&hit.title, scrubber, MAX_TITLE_CHARS);
+            let found = terms.find(&url, &title, &highlights);
+            if !found.relevant {
+                return None;
+            }
+            let address = display_url(&url);
+            Some(Evidence {
+                tier: classify(&url),
+                title: if title.is_empty() {
+                    truncate_chars(&address, MAX_TITLE_CHARS)
+                } else {
+                    title
+                },
+                url: address,
+                published_date: hit.published_date.as_deref().and_then(date_only),
+                matched_terms: found.matched,
+                scrubbed_highlights: highlights,
+                direct: found.direct,
+                lanes,
+            })
+        })
+        .collect();
+
+    // Stable, so ties keep the provider's ranking.
+    evidence.sort_by_key(|e| {
+        (
+            !e.direct,
+            e.tier,
+            Reverse(e.matched_terms.len()),
+            Reverse(e.published_date.clone()),
+        )
+    });
+
+    let strong = |e: &&Evidence| e.direct && e.tier.is_upstream();
+    let signal_strength = if evidence.iter().any(|e| strong(&e)) {
+        SignalStrength::Strong
+    } else if evidence.is_empty() {
+        SignalStrength::None
+    } else {
+        SignalStrength::Weak
+    };
+    let counted: Vec<&Evidence> = if signal_strength == SignalStrength::Strong {
+        evidence.iter().filter(strong).collect()
+    } else {
+        evidence.iter().collect()
+    };
+    let matching_hits = counted.len();
+    let mut lanes: Vec<Lane> = Vec::new();
+    for lane in counted.iter().flat_map(|e| &e.lanes) {
+        if !lanes.contains(lane) {
+            lanes.push(*lane);
+        }
+    }
+    evidence.truncate(MAX_EVIDENCE);
+
+    Dossier {
+        signal_strength,
+        matching_hits,
+        matching_lanes: lanes.len(),
+        evidence,
+        lanes_queried,
+        lane_failures,
+    }
+}
+
+/// Only web addresses become links, and never with credentials in them.
+fn web_url(raw: &str) -> Option<Url> {
+    let mut url = Url::parse(raw.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return None;
+    }
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    (url.as_str().len() <= MAX_URL_CHARS).then_some(url)
+}
+
+/// Parentheses would end a Markdown link early.
+fn display_url(url: &Url) -> String {
+    url.as_str().replace('(', "%28").replace(')', "%29")
+}
+
+/// The dedupe key: scheme, `www.`, fragments, tracking parameters, trailing
+/// slashes and title slugs do not make a different page.
+pub fn canonical_url(url: &Url) -> String {
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    let mut segments: Vec<String> = url
+        .path()
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if host == "github.com" {
+        for part in segments.iter_mut().take(2) {
+            part.make_ascii_lowercase();
+        }
+    }
+    if host == "stackoverflow.com" && segments.first().is_some_and(|s| s == "questions") {
+        segments.truncate(2);
+    }
+    let query: Vec<String> = url
+        .query()
+        .unwrap_or("")
+        .split('&')
+        .filter(|p| {
+            let name = p.split('=').next().unwrap_or("");
+            !p.is_empty()
+                && !name.starts_with("utm_")
+                && !matches!(name, "ref" | "source" | "fbclid" | "gclid")
+        })
+        .map(str::to_string)
+        .collect();
+    format!("{host}/{}?{}", segments.join("/"), query.join("&"))
+}
+
+pub fn classify(url: &Url) -> EvidenceTier {
+    static CHANGELOG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)/(?:changelog|change-log|changes|history|news|releases?|release-notes|whatsnew)(?:[/._\-]|$)")
+            .expect("changelog regex")
+    });
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    let forum = [
+        "stackoverflow.com",
+        "stackexchange.com",
+        "reddit.com",
+        "serverfault.com",
+    ]
+    .iter()
+    .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+        || host.starts_with("discuss.")
+        || host.starts_with("forum.");
+    if forum {
+        return EvidenceTier::ForumQA;
+    }
+    if host == "github.com" {
+        // /{owner}/{repo}/{kind}/...
+        return match url.path().split('/').filter(|s| !s.is_empty()).nth(2) {
+            Some("pull") => EvidenceTier::PullRequest,
+            Some("issues" | "discussions") => EvidenceTier::Issue,
+            Some("releases") => EvidenceTier::ReleaseOrChangelog,
+            Some("blob" | "tree") if CHANGELOG.is_match(url.path()) => {
+                EvidenceTier::ReleaseOrChangelog
+            }
+            _ => EvidenceTier::Other,
+        };
+    }
+    if CHANGELOG.is_match(url.path()) {
+        return EvidenceTier::ReleaseOrChangelog;
+    }
+    let official = [
+        "nextjs.org",
+        "vite.dev",
+        "vitejs.dev",
+        "bun.sh",
+        "bun.com",
+        "nodejs.org",
+        "typescriptlang.org",
+        "react.dev",
+        "python.org",
+        "pypi.org",
+        "pydantic.dev",
+        "pytorch.org",
+        "astral.sh",
+    ];
+    if official
+        .iter()
+        .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+    {
+        EvidenceTier::EcosystemDoc
+    } else {
+        EvidenceTier::Other
+    }
+}
+
+fn date_only(raw: &str) -> Option<String> {
+    static DATE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}").expect("date regex"));
+    DATE.find(raw).map(|m| m.as_str().to_string())
+}
+
+/// A comment that only says somebody else has the problem too.
+pub fn is_noise(line: &str) -> bool {
+    static NOISE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:(?:\+1|👍|:\+1:)(?: (?:for|on) this| from me| here| too)?",
+            r"|same(?: here| issue| problem| error)?(?: for me| too)?",
+            r"|me too|bump(?:ing)?(?: this)?|following(?: this)?|subscribed?",
+            r"|any (?:updates?|news|progress)(?: (?:on this|here))?",
+            r"|still (?:happening|an issue|broken)(?: for me)?",
+            r"|(?:i am |i'm |we are )?(?:also )?(?:facing|having|seeing|getting|experiencing) ",
+            r"(?:the same|this)(?: issue| problem| error)?(?: too| here)?)$",
+        ))
+        .expect("noise regex")
+    });
+    let line = line.to_lowercase();
+    let line = line
+        .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '>' | '*' | '-' | '#'))
+        .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '!' | '?' | '*'));
+    let line = line.trim_end_matches(['👍', '🙏']).trim_end();
+    // An emoji-only line trims to nothing.
+    line.is_empty() || NOISE.is_match(line)
+}
+
+/// Web text is untrusted: no escape codes, no local-looking data, no images.
+fn clean_text(text: &str, scrubber: &Scrubber, max: usize) -> String {
+    let (scrubbed, _) = scrubber.scrub(&ansi::strip(text));
+    let line = scrubbed.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_chars(&line.replace("![", "["), max)
+}
+
+fn clean_highlights(raw: &[String], scrubber: &Scrubber) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for highlight in raw {
+        let kept: Vec<&str> = highlight
+            .lines()
+            .flat_map(|l| l.split("[...]"))
+            .filter(|l| !is_noise(l))
+            .collect();
+        let text = clean_text(&kept.join("\n"), scrubber, MAX_HIGHLIGHT_CHARS);
+        if !text.is_empty() && !out.contains(&text) && out.len() < MAX_HIGHLIGHTS {
+            out.push(text);
+        }
+    }
+    out
+}
+
+/// Codes so common that sharing one says little.
+const GENERIC_CODES: &[&str] = &[
+    "Error",
+    "Exception",
+    "TypeError",
+    "ValueError",
+    "KeyError",
+    "IndexError",
+    "SyntaxError",
+    "ImportError",
+    "RuntimeError",
+    "AttributeError",
+    "ReferenceError",
+    "RangeError",
+    "OSError",
+    "AssertionError",
+    "ModuleNotFoundError",
+    "MODULE_NOT_FOUND",
+    "ValidationError",
+];
+const STOPWORDS: &[&str] = &[
+    "the", "and", "for", "are", "not", "with", "this", "that", "from", "you", "your", "can", "has",
+    "have", "was", "were", "does", "did", "will", "been", "use", "used", "using", "see", "its",
+    "than", "then", "else", "but", "error", "errors", "because", "which", "when", "only",
+];
+/// Package names that are also ordinary English words.
+const WORDLIKE: &[&str] = &[
+    "next", "debug", "path", "send", "open", "glob", "once", "form", "test", "colors", "request",
+    "build", "core", "server", "client", "config",
+];
+
+/// What a hit is compared against.
+struct Terms {
+    packages: Vec<String>,
+    code: Option<(String, Regex)>,
+    tokens: Vec<String>,
+}
+
+struct Found {
+    matched: Vec<String>,
+    direct: bool,
+    relevant: bool,
+}
+
+/// `_` and `-` are interchangeable in Python package names.
+fn fold(text: &str) -> String {
+    text.to_lowercase().replace('_', "-")
+}
+
+impl Terms {
+    fn of(signature: &ErrorSignature) -> Self {
+        static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"[a-z_$][a-z0-9_$]*(?:[.\-][a-z0-9_$]+)*").expect("term regex")
+        });
+        let packages: Vec<String> = signature
+            .upstream_targets
+            .iter()
+            .map(|t| fold(&t.name))
+            .collect();
+        let code = signature.error_code.as_ref().and_then(|code| {
+            Regex::new(&format!(r"(?i)\b{}\b", regex::escape(code)))
+                .ok()
+                .map(|re| (code.clone(), re))
+        });
+        let lower_code = signature
+            .error_code
+            .as_deref()
+            .map(str::to_lowercase)
+            .unwrap_or_default();
+        let message = without_placeholders(&signature.core_message).to_lowercase();
+        let mut tokens: Vec<String> = Vec::new();
+        for token in TOKEN.find_iter(&message).map(|m| m.as_str()) {
+            if token.len() >= 3
+                && token != lower_code
+                && !STOPWORDS.contains(&token)
+                && !packages.contains(&fold(token))
+                && !tokens.iter().any(|t| t == token)
+                && tokens.len() < 10
+            {
+                tokens.push(token.to_string());
+            }
+        }
+        Self {
+            packages,
+            code,
+            tokens,
+        }
+    }
+
+    fn find(&self, url: &Url, title: &str, highlights: &[String]) -> Found {
+        let text = format!("{title}\n{}\n{}", url.path(), highlights.join("\n")).to_lowercase();
+        let folded = fold(&text);
+        let mut matched = Vec::new();
+
+        let mentioned: Vec<bool> = self
+            .packages
+            .iter()
+            .map(|name| names_package(&folded, url, name))
+            .collect();
+        for (name, _) in self.packages.iter().zip(&mentioned).filter(|(_, m)| **m) {
+            matched.push(name.clone());
+        }
+
+        let mut specific_code = false;
+        if let Some((code, re)) = &self.code {
+            if re.is_match(&text) {
+                matched.push(code.clone());
+                specific_code = !GENERIC_CODES.contains(&code.as_str());
+            }
+        }
+
+        let tokens: Vec<&String> = self
+            .tokens
+            .iter()
+            .filter(|t| contains_word(&text, t))
+            .collect();
+        let needed = match self.tokens.len() {
+            n @ 0..=2 => n,
+            // Three fifths, rounded up.
+            n => (n * 3).div_ceil(5).max(2),
+        };
+        let enough_tokens = needed > 0 && tokens.len() >= needed;
+        matched.extend(tokens.into_iter().cloned());
+
+        let same_error = specific_code || enough_tokens;
+        Found {
+            direct: same_error && mentioned.first() == Some(&true),
+            relevant: same_error || mentioned.contains(&true),
+            matched,
+        }
+    }
+}
+
+/// `word` with no letter or digit on either side.
+fn contains_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let edge = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
+        edge(text[..at].chars().next_back()) && edge(text[at + word.len()..].chars().next())
+    })
+}
+
+/// Whether the page is about `name`, which is folded.
+fn names_package(folded: &str, url: &Url, name: &str) -> bool {
+    let in_repo_path = url.host_str() == Some("github.com")
+        && url
+            .path()
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .take(2)
+            .any(|s| {
+                let s = fold(s);
+                s == name || s.strip_suffix(".js") == Some(name)
+            });
+    if in_repo_path {
+        return true;
+    }
+    if WORDLIKE.contains(&name) {
+        // "next" alone is prose; it has to be written as a package.
+        return [
+            format!("{name}.js"),
+            format!("{name}js"),
+            format!("{name}@"),
+            format!("`{name}`"),
+            format!("'{name}'"),
+            format!("\"{name}\""),
+            format!("/{name}/"),
+        ]
+        .iter()
+        .any(|form| folded.contains(form.as_str()));
+    }
+    // `react` must not match inside `react-dom`.
+    folded.match_indices(name).any(|(at, _)| {
+        let part = |c: char| c.is_alphanumeric() || c == '-';
+        !folded[..at].chars().next_back().is_some_and(part)
+            && !folded[at + name.len()..].chars().next().is_some_and(part)
+    })
+}

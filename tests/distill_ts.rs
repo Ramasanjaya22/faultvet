@@ -43,7 +43,12 @@ fn node_missing_package() {
         "Cannot find package 'zod'",
         &["zod"],
     );
-    assert!(s.env_signal.runtime.as_deref().unwrap().starts_with("node "));
+    assert!(s
+        .env_signal
+        .runtime
+        .as_deref()
+        .unwrap()
+        .starts_with("node "));
 }
 
 #[test]
@@ -68,7 +73,12 @@ fn react_child_error_under_node_and_bun() {
             "Objects are not valid as a React child",
             &["react-dom"],
         );
-        assert!(s.env_signal.runtime.as_deref().unwrap().starts_with(runtime));
+        assert!(s
+            .env_signal
+            .runtime
+            .as_deref()
+            .unwrap()
+            .starts_with(runtime));
     }
 }
 
@@ -172,7 +182,12 @@ fn require_of_es_module() {
         "Error [ERR_REQUIRE_ESM]: require() of ES Module /home/jdoe/app/node_modules/chalk/source/index.js from /home/jdoe/app/build.js not supported.\n\
          \x20   at Object.<anonymous> (/home/jdoe/app/build.js:3:15) {\n  code: 'ERR_REQUIRE_ESM'\n}\n",
     );
-    assert_signature(&s, Some("ERR_REQUIRE_ESM"), "require() of ES Module", &["chalk"]);
+    assert_signature(
+        &s,
+        Some("ERR_REQUIRE_ESM"),
+        "require() of ES Module",
+        &["chalk"],
+    );
 }
 
 #[test]
@@ -199,7 +214,16 @@ fn every_fixture_yields_three_clean_queries() {
             assert!(!q.query.is_empty(), "{path:?}");
             assert!(q.query.chars().count() <= 400);
             // `urllib3<1.0` is a real version bound; placeholders must be gone.
-            for leak in ["jdoe", "/home/", "<LOCAL", "<SECRET", "<INTERNAL", "<PRIVATE", "://", "acme"] {
+            for leak in [
+                "jdoe",
+                "/home/",
+                "<LOCAL",
+                "<SECRET",
+                "<INTERNAL",
+                "<PRIVATE",
+                "://",
+                "acme",
+            ] {
                 assert!(!q.query.contains(leak), "{path:?}: {}", q.query);
             }
         }

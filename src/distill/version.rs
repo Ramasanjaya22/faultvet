@@ -35,8 +35,12 @@ pub fn probe(cwd: &Path, language: Language, targets: &mut [TargetLib]) {
 fn probe_js(cwd: &Path, targets: &mut [TargetLib]) {
     let mut manifest: Option<Option<Value>> = None;
     for target in targets.iter_mut().filter(|t| ts::is_package_name(&t.name)) {
-        let installed = read_json(&cwd.join("node_modules").join(&target.name).join("package.json"))
-            .and_then(|p| plausible(p.get("version")?.as_str()?));
+        let installed = read_json(
+            &cwd.join("node_modules")
+                .join(&target.name)
+                .join("package.json"),
+        )
+        .and_then(|p| plausible(p.get("version")?.as_str()?));
         if let Some(version) = installed {
             set(target, version, VersionSource::Installed);
             continue;
@@ -140,9 +144,22 @@ fn local_js_names(cwd: &Path) -> Vec<String> {
         for (name, spec) in entries {
             let spec = spec.as_str().unwrap_or("");
             // Workspace, path, link and git dependencies are not on the registry.
-            let local = ["workspace:", "file:", "link:", "portal:", "git:", "git+", "github:", "ssh:", "http:", "https:", ".", "/"]
-                .iter()
-                .any(|prefix| spec.starts_with(prefix));
+            let local = [
+                "workspace:",
+                "file:",
+                "link:",
+                "portal:",
+                "git:",
+                "git+",
+                "github:",
+                "ssh:",
+                "http:",
+                "https:",
+                ".",
+                "/",
+            ]
+            .iter()
+            .any(|prefix| spec.starts_with(prefix));
             if local {
                 names.push(name.clone());
             }
@@ -260,7 +277,10 @@ fn installed_version(site_packages: &Path, wanted: &str) -> Option<String> {
         .flatten()
         .find_map(|entry| {
             let file_name = entry.file_name();
-            let (name, version) = file_name.to_str()?.strip_suffix(".dist-info")?.rsplit_once('-')?;
+            let (name, version) = file_name
+                .to_str()?
+                .strip_suffix(".dist-info")?
+                .rsplit_once('-')?;
             (normalize(name) == wanted).then(|| plausible(version))?
         })
 }
@@ -273,7 +293,10 @@ fn declared_requirements(cwd: &Path) -> Vec<(String, String)> {
     let mut lists: Vec<&toml::Value> = Vec::new();
     if let Some(project) = document.get("project") {
         lists.extend(project.get("dependencies"));
-        if let Some(extras) = project.get("optional-dependencies").and_then(|v| v.as_table()) {
+        if let Some(extras) = project
+            .get("optional-dependencies")
+            .and_then(|v| v.as_table())
+        {
             lists.extend(extras.values());
         }
     }
@@ -318,6 +341,10 @@ fn split_requirement(requirement: &str) -> Option<(String, String)> {
     if let Some(extras) = rest.trim_start().strip_prefix('[') {
         rest = extras.split_once(']')?.1;
     }
-    let constraint = rest.trim().trim_start_matches('(').trim_end_matches(')').trim();
+    let constraint = rest
+        .trim()
+        .trim_start_matches('(')
+        .trim_end_matches(')')
+        .trim();
     (!name.is_empty() && !constraint.is_empty()).then(|| (normalize(name), constraint.to_string()))
 }

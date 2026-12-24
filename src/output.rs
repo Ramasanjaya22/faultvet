@@ -3,8 +3,11 @@
 use serde::Serialize;
 
 use crate::distill::{truncate_chars, ErrorSignature};
+use crate::dossier::{Dossier, Evidence, LaneFailure, SignalStrength};
 use crate::scrub::{ScrubStats, Scrubber};
 use crate::search::SearchQuery;
+
+const NO_SIGNAL: &str = "No matching upstream issues, PRs, or releases found. Treat as a local code or configuration issue.";
 
 /// What the offline half of the pipeline produced.
 #[derive(Debug, Clone)]
@@ -69,6 +72,178 @@ pub fn enforce_budget(text: String, max_tokens: usize) -> String {
     truncate_chars(&text, max_tokens.saturating_mul(4))
 }
 
+fn signal_line(dossier: &Dossier) -> String {
+    let label = dossier.signal_strength.label();
+    let hits = dossier.matching_hits;
+    let kind = match dossier.signal_strength {
+        SignalStrength::Strong => "matching",
+        SignalStrength::Weak => "tangential",
+        SignalStrength::None => "matching",
+    };
+    let lanes = match dossier.signal_strength {
+        SignalStrength::None => dossier.lanes_queried - dossier.lane_failures.len(),
+        _ => dossier.matching_lanes,
+    };
+    format!(
+        "**Upstream Signal:** `{label}` ({hits} {kind} hit{} across {lanes} lane{})\n",
+        if hits == 1 { "" } else { "s" },
+        if lanes == 1 { "" } else { "s" },
+    )
+}
+
+fn evidence_block(index: usize, evidence: &Evidence, quote: usize) -> String {
+    let title = evidence.title.replace('[', r"\[").replace(']', r"\]");
+    let mut block = format!(
+        "{}. `[{}]` [{title}]({})",
+        index + 1,
+        evidence.tier.label(),
+        evidence.url
+    );
+    if let Some(date) = &evidence.published_date {
+        block.push_str(&format!(" _(published: {date})_"));
+    }
+    block.push('\n');
+    if quote > 0 && !evidence.scrubbed_highlights.is_empty() {
+        let text = evidence.scrubbed_highlights.join(" … ");
+        block.push_str(&format!("   > {}\n", truncate_chars(&text, quote)));
+    }
+    block
+}
+
+fn failed_lanes(failures: &[LaneFailure]) -> String {
+    if failures.is_empty() {
+        return String::new();
+    }
+    let list: Vec<String> = failures
+        .iter()
+        .map(|f| format!("{} ({})", f.lane.label(), f.error))
+        .collect();
+    format!(
+        "\n_Search incomplete, lanes unavailable: {}_\n",
+        list.join(", ")
+    )
+}
+
+/// The footer states its own size, so it is measured until it stops changing.
+fn with_footer(body: &str, report: &Report, live_queries: usize) -> String {
+    let mut tokens = 0;
+    loop {
+        let text = format!(
+            "{body}\n_Privacy Audit: {} | {live_queries} live queries | {tokens} tokens_\n",
+            scrub_summary(&report.scrub_stats)
+        );
+        let actual = estimate_tokens(&text);
+        if actual <= tokens {
+            return text;
+        }
+        tokens = actual;
+    }
+}
+
+/// The Evidence Dossier. Over budget, quotes shrink first, then the lowest
+/// ranked evidence goes.
+pub fn markdown(report: &Report, dossier: &Dossier) -> String {
+    let render = |items: usize, quote: usize| {
+        let mut body = signal_line(dossier);
+        body.push_str(&signature_lines(&report.signature));
+        if dossier.signal_strength == SignalStrength::None {
+            body.push_str(&format!("\n{NO_SIGNAL}\n"));
+        } else if items > 0 {
+            body.push_str("\n**Evidence Dossier:**\n");
+            for (i, evidence) in dossier.evidence.iter().take(items).enumerate() {
+                body.push_str(&evidence_block(i, evidence, quote));
+            }
+        }
+        body.push_str(&failed_lanes(&dossier.lane_failures));
+        with_footer(&body, report, report.queries.len())
+    };
+    let fits = |text: &str| estimate_tokens(text) <= report.max_tokens;
+
+    let all = dossier.evidence.len();
+    let attempts = [300, 200, 120]
+        .map(|quote| (all, quote))
+        .into_iter()
+        .chain((1..all).rev().map(|items| (items, 120)))
+        .chain((1..=all).rev().map(|items| (items, 0)));
+    for (items, quote) in attempts {
+        let text = render(items, quote);
+        if fits(&text) {
+            return text;
+        }
+    }
+    let text = render(0, 0);
+    if fits(&text) {
+        return text;
+    }
+    // The headline and the audit line are never the part that gets cut.
+    let head = signal_line(dossier) + &signature_lines(&report.signature);
+    let footer = with_footer("", report, report.queries.len());
+    let room = report
+        .max_tokens
+        .saturating_mul(4)
+        .saturating_sub(footer.chars().count() + 12);
+    with_footer(&truncate_chars(&head, room), report, report.queries.len())
+}
+
+#[derive(Serialize)]
+struct PrivacyAudit<'a> {
+    scrub_stats: &'a ScrubStats,
+    live_queries: usize,
+}
+
+#[derive(Serialize)]
+struct DossierJson<'a> {
+    signal_strength: SignalStrength,
+    matching_hits: usize,
+    matching_lanes: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'a str>,
+    signature: &'a ErrorSignature,
+    evidence: &'a [Evidence],
+    lane_failures: &'a [LaneFailure],
+    privacy_audit: PrivacyAudit<'a>,
+}
+
+pub fn json(report: &Report, dossier: &Dossier) -> String {
+    let mut signature = report.signature.clone();
+    let mut evidence = dossier.evidence.clone();
+    let mut quote = 300;
+    loop {
+        let body = serde_json::to_string(&DossierJson {
+            signal_strength: dossier.signal_strength,
+            matching_hits: dossier.matching_hits,
+            matching_lanes: dossier.matching_lanes,
+            note: (dossier.signal_strength == SignalStrength::None).then_some(NO_SIGNAL),
+            signature: &signature,
+            evidence: &evidence,
+            lane_failures: &dossier.lane_failures,
+            privacy_audit: PrivacyAudit {
+                scrub_stats: &report.scrub_stats,
+                live_queries: report.queries.len(),
+            },
+        })
+        .unwrap_or_default();
+        if estimate_tokens(&body) <= report.max_tokens {
+            return body;
+        }
+        if quote > 60 {
+            quote /= 2;
+            for item in &mut evidence {
+                for highlight in &mut item.scrubbed_highlights {
+                    *highlight = truncate_chars(highlight, quote);
+                }
+            }
+        } else if evidence.iter().any(|e| !e.scrubbed_highlights.is_empty()) {
+            for item in &mut evidence {
+                item.scrubbed_highlights.clear();
+                item.matched_terms.clear();
+            }
+        } else if evidence.pop().is_none() && !shrink(&mut signature, &mut Vec::new()) {
+            return body;
+        }
+    }
+}
+
 /// The scrubbed signature and the planned queries; nothing was sent.
 pub fn dry_run_markdown(report: &Report) -> String {
     let mut out = String::from("**Dry Run** — nothing was sent.\n");
@@ -88,7 +263,10 @@ pub fn dry_run_markdown(report: &Report) -> String {
         scrub_summary(&report.scrub_stats)
     );
     // The audit line is never the part that gets cut.
-    let room = report.max_tokens.saturating_mul(4).saturating_sub(footer.chars().count());
+    let room = report
+        .max_tokens
+        .saturating_mul(4)
+        .saturating_sub(footer.chars().count());
     truncate_chars(&out, room) + &footer
 }
 

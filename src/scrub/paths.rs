@@ -65,7 +65,10 @@ fn boundary(before: &str) -> bool {
         None => true,
         Some(c) if c.is_alphanumeric() => false,
         Some('>') => !ends_with_placeholder(before),
-        Some(c) => !matches!(c, '.' | '_' | '-' | '/' | '\\' | '~' | '$' | '}' | ')' | ']' | '<' | '@' | '%' | '#'),
+        Some(c) => !matches!(
+            c,
+            '.' | '_' | '-' | '/' | '\\' | '~' | '$' | '}' | ')' | ']' | '<' | '@' | '%' | '#'
+        ),
     }
 }
 
@@ -87,7 +90,10 @@ fn start_at(line: &str, i: usize) -> Option<Start> {
     let rest = &line[i..];
     let bytes = rest.as_bytes();
     let first = *bytes.first()?;
-    let after_word = before.chars().next_back().is_some_and(char::is_alphanumeric);
+    let after_word = before
+        .chars()
+        .next_back()
+        .is_some_and(char::is_alphanumeric);
 
     if first.is_ascii_alphabetic() && !after_word {
         // `C:\`, `c:/`
@@ -101,7 +107,14 @@ fn start_at(line: &str, i: usize) -> Option<Start> {
             let scheme = rest[..scheme_len].to_ascii_lowercase();
             if matches!(
                 scheme.as_str(),
-                "file" | "webpack" | "webpack-internal" | "turbopack" | "vscode" | "vscode-remote" | "rsc" | "vite-node"
+                "file"
+                    | "webpack"
+                    | "webpack-internal"
+                    | "turbopack"
+                    | "vscode"
+                    | "vscode-remote"
+                    | "rsc"
+                    | "vite-node"
             ) {
                 return Some(Start::Path(scheme_len + 2));
             }
@@ -120,7 +133,10 @@ fn start_at(line: &str, i: usize) -> Option<Start> {
             let slashes = rest.len() - rest.trim_start_matches('/').len();
             let next = rest[slashes..].chars().next()?;
             let named = next.is_alphanumeric()
-                || matches!(next, '_' | '.' | '@' | '~' | '$' | '[' | '(' | '%' | '{' | '-' | '+' | '\u{fffd}');
+                || matches!(
+                    next,
+                    '_' | '.' | '@' | '~' | '$' | '[' | '(' | '%' | '{' | '-' | '+' | '\u{fffd}'
+                );
             (named && boundary(before)).then_some(Start::Path(slashes))
         }
         // UNC: `\\server\share`, `\\?\C:\`, `\\wsl$\`.
@@ -137,7 +153,8 @@ fn start_at(line: &str, i: usize) -> Option<Start> {
             let len = tail
                 .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.')))
                 .unwrap_or(tail.len());
-            (tail[len..].starts_with(is_separator) && boundary(before)).then_some(Start::Path(2 + len))
+            (tail[len..].starts_with(is_separator) && boundary(before))
+                .then_some(Start::Path(2 + len))
         }
         b'$' | b'%' => {
             static ENV_HOME: LazyLock<Regex> = LazyLock::new(|| {
@@ -172,7 +189,11 @@ fn path_end(line: &str, start: usize, prefix: usize) -> usize {
     };
     let end = quote
         .and_then(|q| closing_quote(line, body, q))
-        .or_else(|| (opener == Some('(')).then(|| closing_paren(line, body)).flatten())
+        .or_else(|| {
+            (opener == Some('('))
+                .then(|| closing_paren(line, body))
+                .flatten()
+        })
         .unwrap_or_else(|| unquoted_end(line, start, body));
     trim_location(line, body, end)
 }
@@ -183,9 +204,7 @@ fn closing_quote(line: &str, from: usize, quote: char) -> Option<usize> {
         .char_indices()
         .take_while(|(i, _)| *i < CLOSE_SEARCH)
         .find(|(i, c)| {
-            *c == quote
-                && !line[from + i + c.len_utf8()..]
-                    .starts_with(char::is_alphanumeric)
+            *c == quote && !line[from + i + c.len_utf8()..].starts_with(char::is_alphanumeric)
         })
         .map(|(i, _)| from + i)
 }
@@ -256,7 +275,10 @@ fn continuation(line: &str, start: usize, space: usize) -> Option<usize> {
     let rest = tail.trim_start_matches(' ');
     let gap = tail.len() - rest.len();
     let drive = rest.as_bytes().get(1) == Some(&b':');
-    if gap == 0 || drive || rest.starts_with(['-', '/', '\\', '<', '~', '$', '%', '"', '\'', '`', '.', '@']) {
+    if gap == 0
+        || drive
+        || rest.starts_with(['-', '/', '\\', '<', '~', '$', '%', '"', '\'', '`', '.', '@'])
+    {
         return None;
     }
 
@@ -273,7 +295,13 @@ fn continuation(line: &str, start: usize, space: usize) -> Option<usize> {
     }
 
     let word_len = rest
-        .find(|c: char| c.is_whitespace() || matches!(c, ':' | ',' | ';' | ')' | '"' | '\'' | '<' | '>' | '|' | '(' | '/' | '\\'))
+        .find(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    ':' | ',' | ';' | ')' | '"' | '\'' | '<' | '>' | '|' | '(' | '/' | '\\'
+                )
+        })
         .unwrap_or(rest.len());
     let word = &rest[..word_len];
     if word.is_empty() {
@@ -339,15 +367,18 @@ fn package_tail(path: &str) -> Option<String> {
     if inside.is_empty() || inside.starts_with(".pnpm") {
         return None;
     }
-    let root = if root == "dist-packages/" { "site-packages/" } else { root };
+    let root = if root == "dist-packages/" {
+        "site-packages/"
+    } else {
+        root
+    };
     Some(format!("{root}{inside}"))
 }
 
 /// Relative paths with no `./`: `src/app/page.tsx`, `packages/web/node_modules/x`.
 fn relative_tokens(line: &str, stats: &mut ScrubStats) -> String {
-    static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"[^\s"'`()<>|,;:=\[\]{}*?]+"#).expect("token regex")
-    });
+    static TOKEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"[^\s"'`()<>|,;:=\[\]{}*?]+"#).expect("token regex"));
     let mut out = String::with_capacity(line.len());
     let mut last = 0;
     for m in TOKEN.find_iter(line) {
@@ -394,15 +425,58 @@ fn classify_relative(token: &str) -> Option<String> {
     );
     let asset = matches!(
         extension,
-        "js" | "mjs" | "cjs" | "json" | "css" | "scss" | "sass" | "less" | "md" | "mdx" | "html"
-            | "toml" | "yaml" | "yml" | "env" | "sql" | "txt" | "lock"
+        "js" | "mjs"
+            | "cjs"
+            | "json"
+            | "css"
+            | "scss"
+            | "sass"
+            | "less"
+            | "md"
+            | "mdx"
+            | "html"
+            | "toml"
+            | "yaml"
+            | "yml"
+            | "env"
+            | "sql"
+            | "txt"
+            | "lock"
     );
     let project_dir = matches!(
         first,
-        "src" | "app" | "pages" | "components" | "lib" | "libs" | "utils" | "server" | "client"
-            | "tests" | "test" | "spec" | "scripts" | "config" | "packages" | "apps" | "services"
-            | "modules" | "features" | "hooks" | "store" | "api" | "routes" | "views" | "models"
-            | "backend" | "frontend" | "public" | "styles" | "assets" | "internal" | "web"
+        "src"
+            | "app"
+            | "pages"
+            | "components"
+            | "lib"
+            | "libs"
+            | "utils"
+            | "server"
+            | "client"
+            | "tests"
+            | "test"
+            | "spec"
+            | "scripts"
+            | "config"
+            | "packages"
+            | "apps"
+            | "services"
+            | "modules"
+            | "features"
+            | "hooks"
+            | "store"
+            | "api"
+            | "routes"
+            | "views"
+            | "models"
+            | "backend"
+            | "frontend"
+            | "public"
+            | "styles"
+            | "assets"
+            | "internal"
+            | "web"
     );
     let own_tree = matches!(first, "src" | "components" | "pages" | "features");
     (source || (asset && project_dir) || own_tree).then(|| LOCAL_PATH.to_string())
