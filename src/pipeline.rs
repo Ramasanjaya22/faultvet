@@ -22,6 +22,8 @@ pub struct Request {
     pub cwd: Option<PathBuf>,
     pub lang: LangHint,
     pub max_tokens: usize,
+    /// Opt-in three-lane fan-out instead of the default 1->2 escalation.
+    pub deep: bool,
 }
 
 impl Default for Request {
@@ -31,6 +33,7 @@ impl Default for Request {
             cwd: None,
             lang: LangHint::Auto,
             max_tokens: DEFAULT_MAX_TOKENS,
+            deep: false,
         }
     }
 }
@@ -68,12 +71,28 @@ pub fn prepare(request: &Request, scrubber: Scrubber) -> Result<Report, InputErr
         .as_deref()
         .map_or_else(Vec::new, |cwd| distill::apply_project(&mut signature, cwd));
 
-    let queries = search::plan_queries(&signature, &private, &scrubber);
+    let local_only = if request.deep {
+        search::is_local_only(&signature)
+    } else {
+        search::is_adaptive_local_only(&signature)
+    };
+    let queries = if local_only {
+        Vec::new()
+    } else {
+        let queries = search::plan_queries(&signature, &private, &scrubber);
+        if request.deep {
+            queries
+        } else {
+            search::adaptive_plan(queries)
+        }
+    };
     Ok(Report {
         signature,
         queries,
         scrub_stats,
         max_tokens: request.max_tokens,
+        deep: request.deep,
+        short_circuited: local_only,
         scrubber,
     })
 }
@@ -121,14 +140,49 @@ pub async fn investigate(
     provider: &dyn SearchProvider,
     timeout: Duration,
 ) -> Result<Dossier, SearchError> {
+    if report.short_circuited {
+        return Ok(Dossier {
+            short_circuited: true,
+            ..Dossier::default()
+        });
+    }
     if report.queries.is_empty() {
         return Err(SearchError::NothingToSearch);
     }
-    let results = search::fan_out(provider, &report.queries, timeout).await;
+
+    let results = if report.deep {
+        search::fan_out(provider, &report.queries, timeout).await
+    } else {
+        let mut results = Vec::new();
+        // Escalate against real evidence, not just HTTP success. The ecosystem
+        // lane is never requested once the unified GitHub lane is strong.
+        for query in &report.queries {
+            let lane_results =
+                search::fan_out(provider, std::slice::from_ref(query), timeout).await;
+            results.extend(lane_results);
+            let current = dossier::build(&report.signature, results.clone(), &report.scrubber);
+            if current.signal_strength == dossier::SignalStrength::Strong {
+                break;
+            }
+            if current
+                .lane_failures
+                .last()
+                .is_some_and(|failure| failure.error.contains("HTTP 429"))
+            {
+                // Rate limiting is terminal for this invocation: even an
+                // escalation would spend more of the same account's quota.
+                break;
+            }
+        }
+        results
+    };
     let dossier = dossier::build(&report.signature, results, &report.scrubber);
-    if dossier.lane_failures.len() == dossier.lanes_queried {
-        let why = all_lanes_failed(&dossier.lane_failures);
-        return Err(SearchError::AllLanesFailed(why));
+    if dossier.lane_failures.len() == dossier.lanes_queried
+        && !matches!(dossier.signal_strength, dossier::SignalStrength::Strong)
+    {
+        return Err(SearchError::AllLanesFailed(all_lanes_failed(
+            &dossier.lane_failures,
+        )));
     }
     Ok(dossier)
 }
@@ -141,6 +195,17 @@ pub async fn diagnose(request: &Request, dry_run: bool, json: bool) -> anyhow::R
             output::dry_run_json(&report)
         } else {
             output::dry_run_markdown(&report)
+        });
+    }
+    if report.short_circuited {
+        let dossier = Dossier {
+            short_circuited: true,
+            ..Dossier::default()
+        };
+        return Ok(if json {
+            output::json(&report, &dossier)
+        } else {
+            output::markdown(&report, &dossier)
         });
     }
     let provider = ExaProvider::from_env()?;

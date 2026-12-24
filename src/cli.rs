@@ -30,6 +30,20 @@ pub enum Command {
         #[arg(long, value_enum, default_value_t = Client::Generic)]
         client: Client,
     },
+    /// Run a command, capture its stderr tail to a local log on failure.
+    Run {
+        /// File to write the log tail to on non-zero exit [default: .faultvet-last.log]
+        #[arg(short = 'o', long = "out", default_value = ".faultvet-last.log")]
+        out: PathBuf,
+        /// Working directory for the child [default: current directory]
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Extra environment for the child, KEY=value
+        #[arg(long = "env", value_name = "KEY=value")]
+        env: Vec<String>,
+        #[arg(last = true, required = true)]
+        command: Vec<std::ffi::OsString>,
+    },
     /// Check the local setup; reads only, makes no network calls
     Doctor {
         /// Project directory to look for the skill in [default: current]
@@ -63,6 +77,13 @@ pub struct DiagnoseArgs {
     /// Print JSON instead of Markdown
     #[arg(long)]
     pub json: bool,
+    /// Read the log from a file (last 256 KB) instead of stdin.
+    #[arg(long = "stderr-file", value_name = "PATH")]
+    pub stderr_file: Option<PathBuf>,
+    /// Use three parallel search lanes (ecosystem + issues + changes) instead
+    /// of the adaptive 1->2 default.
+    #[arg(long)]
+    pub deep: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

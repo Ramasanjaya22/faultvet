@@ -2,7 +2,9 @@
 
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 
 interface Fixture {
   id: string;
@@ -42,6 +44,9 @@ interface FaultvetResultJson {
   lanes_executed?: number | string[];
   signature?: unknown;
   planned_queries?: Array<string | { query?: string; lane?: string }>;
+  queries?: Array<string | { query?: string; lane?: string }>;
+  network_calls?: number;
+  dry_run?: boolean;
   scrub_stats?: Record<string, number>;
   evidence?: FaultvetEvidence[];
   estimated_tokens?: number;
@@ -52,8 +57,9 @@ interface PathOutcome {
   rateLimited: boolean;
   error?: string;
   piiLeaks: string[];
-  apiCalls: number;
+  apiCalls: number | null;
   shortCircuited: boolean;
+  auditComplete?: boolean;
   tokens: number | null;
   hit: boolean | null;
   latencyMs: number | null;
@@ -277,6 +283,7 @@ const SMOKE_FIXTURES: Fixture[] = [
 
 function parseArgs(argv: string[]) {
   let bin = "./target/release/faultvet";
+  let replayDir: string | null = null;
   let corpusPath: string | null = null;
   let offline = false;
   let includeRawAnsi = true;
@@ -286,6 +293,7 @@ function parseArgs(argv: string[]) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--bin" && argv[i + 1]) bin = argv[++i];
+    else if (arg === "--replay" && argv[i + 1]) replayDir = argv[++i];
     else if (arg === "--corpus" && argv[i + 1]) corpusPath = argv[++i];
     else if (arg === "--offline") offline = true;
     else if (arg === "--no-raw-ansi") includeRawAnsi = false;
@@ -293,12 +301,12 @@ function parseArgs(argv: string[]) {
     else if (arg === "--sleep-ms" && argv[i + 1]) sleepMs = Number(argv[++i]);
     else if (arg === "--help") {
       console.log(
-        "Usage: bun run bench/ab-test.ts [--bin path] [--corpus file.json] [--offline] [--no-raw-ansi] [--sleep-ms 350] [--save bench/last-run.json]"
+        "Usage: bun run bench/ab-4lane.ts [--offline | --replay DIR] [--bin path] [--corpus file.json] [--no-raw-ansi] [--sleep-ms 350] [--save bench/last-run.json]"
       );
       process.exit(0);
     }
   }
-  return { bin, corpusPath, offline, includeRawAnsi, savePath, sleepMs };
+  return { bin, corpusPath, offline, includeRawAnsi, savePath, sleepMs, replayDir };
 }
 
 function findLeaks(text: string, forbidden: string[]): string[] {
@@ -366,20 +374,22 @@ function parseJsonSafe(raw: string): FaultvetResultJson | null {
   }
 }
 
-function extractOutboundText(data: FaultvetResultJson | null, fallbackRaw: string): string {
-  if (!data) return fallbackRaw;
-  const parts: string[] = [];
-  if (data.signature) parts.push(JSON.stringify(data.signature));
-  if (data.planned_queries) parts.push(JSON.stringify(data.planned_queries));
-  return parts.length > 0 ? parts.join("\n") : fallbackRaw;
+function extractOutboundText(data: FaultvetResultJson | null): string | null {
+  if (!data) return null;
+  // Only planned queries leave faultvet. Signature fields, stdout Markdown and
+  // raw stderr stay local and are not an outbound-privacy measurement.
+  const queries = data.queries ?? data.planned_queries;
+  if (data.dry_run === true && !Array.isArray(queries)) return null;
+  return (queries ?? [])
+    .map((q) => (typeof q === "string" ? q : q.query ?? ""))
+    .join("\n");
 }
 
-function countPlannedCalls(data: FaultvetResultJson | null, isDeep: boolean): number {
-  if (!data) return 0;
+function countPlannedCalls(data: FaultvetResultJson | null): number | null {
+  if (!data || data.dry_run !== true || data.network_calls !== 0) return null;
   if (data.short_circuited === true) return 0;
-  if (typeof data.api_calls === "number") return data.api_calls;
-  if (Array.isArray(data.planned_queries)) return data.planned_queries.length;
-  return isDeep ? 3 : 1;
+  const queries = data.queries ?? data.planned_queries;
+  return Array.isArray(queries) ? queries.length : null;
 }
 
 async function runFaultvet(
@@ -423,7 +433,7 @@ async function callExa(
   const contents =
     mode === "raw_text"
       ? { text: { maxCharacters: 2000 } }
-      : { highlights: { numSentences: 3, highlightsPerUrl: 2 } };
+      : { highlights: { maxCharacters: 600 } };
 
   const res = await fetch("https://api.exa.ai/search", {
     method: "POST",
@@ -473,10 +483,11 @@ function avgFloat(nums: number[]): string {
 function renderSummary(
   reports: CaseReport[],
   offline: boolean,
-  includeRawAnsi: boolean
-): { markdown: string; gateLines: string[] } {
+  includeRawAnsi: boolean,
+  scored = false,
+  replayApproximation = false): { markdown: string; gateLines: string[] } {
   const lanes: Array<{ key: "rawAnsi" | "llmExa" | "fvAdaptive" | "fvDeep"; label: string }> = [];
-  if (includeRawAnsi) lanes.push({ key: "rawAnsi", label: "Raw ANSI Exa" });
+  if (includeRawAnsi) lanes.push({ key: "rawAnsi", label: "Raw-text Exa" });
   lanes.push(
     { key: "llmExa", label: "LLM-Summarized + Exa" },
     { key: "fvAdaptive", label: "faultvet Adaptive (1->2)" },
@@ -487,7 +498,11 @@ function renderSummary(
   lines.push("### Aggregate Comparison");
   lines.push("");
   lines.push(
-    "| Path | Search-Index PII Leaks | API Calls (Total / Avg) | Avg Tokens | Hit@3 (Upstream) | Restraint (Local) | Avg Latency (ms) | 429/Err |"
+    offline
+      ? "| Path | Known PII Markers in Query Proxy | Planned API Calls (Total / Avg) | Avg Tokens | Hit@3 (Upstream) | Restraint (Local) | Avg Latency (ms) | 429/Err |"
+      : replayApproximation
+        ? "| Path | Saved-Response Known PII Markers in Query Proxy | Estimated Stored-Dataset Calls (Total / Avg) | Estimated Tokens | Hit@3 (Upstream) | Restraint (Local) | Avg Latency (ms) | 429/Err |"
+        : "| Path | Known PII Markers in Query Proxy | API Calls (Total / Avg) | Avg Tokens | Hit@3 (Upstream) | Restraint (Local) | Avg Latency (ms) | 429/Err |"
   );
   lines.push("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |");
 
@@ -496,7 +511,7 @@ function renderSummary(
 
   const statsMap = new Map<
     string,
-    { hitNum: number; hitDen: number; avgTok: number; avgCalls: number; leaks: number }
+    { hitNum: number; hitDen: number; knownLocal: number; localDen: number; avgTok: number | null; avgCalls: number | null; leaks: number; unknownAudits: number }
   >();
 
   for (const lane of lanes) {
@@ -505,32 +520,41 @@ function renderSummary(
       .filter((o): o is PathOutcome => o !== undefined);
 
     const totalLeaks = outcomes.reduce((s, o) => s + o.piiLeaks.length, 0);
-    const totalCalls = outcomes.reduce((s, o) => s + o.apiCalls, 0);
-    const avgCalls = avgFloat(outcomes.map((o) => o.apiCalls));
+    const unknownAudits = outcomes.filter((o) => o.auditComplete === false).length;
+    const callCounts = outcomes.map((o) => o.apiCalls).filter((n): n is number => n !== null);
+    const callsCol = callCounts.length === outcomes.length
+      ? `${callCounts.reduce((s, n) => s + n, 0)} (${avgFloat(callCounts)})`
+      : "unknown";
+    const avgCalls = avgFloat(callCounts);
     const errCount = outcomes.filter((o) => !o.ok).length;
 
-    const upHits = upstreamReports.filter((r) => r[lane.key]?.hit === true).length;
-    const localPass = localReports.filter((r) => r[lane.key]?.hit === true).length;
+    const scoredUpstream = upstreamReports.filter((r) => r[lane.key]?.hit !== null && r[lane.key]?.hit !== undefined);
+    const scoredLocal = localReports.filter((r) => r[lane.key]?.hit !== null && r[lane.key]?.hit !== undefined);
+    const upHits = scoredUpstream.filter((r) => r[lane.key]?.hit === true).length;
+    const localPass = scoredLocal.filter((r) => r[lane.key]?.hit === true).length;
+    const hitDen = offline && !scored ? 0 : scoredUpstream.length;
+    const localDen = offline && !scored ? 0 : scoredLocal.length;
 
     const tokAvg = offline ? "-" : avg(outcomes.map((o) => (o.ok ? o.tokens : null)));
     const latAvg = offline ? "-" : avg(outcomes.map((o) => (o.ok ? o.latencyMs : null)));
-    const upCol = offline ? "n/a" : `${upHits}/${upstreamReports.length}`;
-    const localCol = offline
-      ? "n/a"
-      : localReports.length > 0
-      ? `${localPass}/${localReports.length}`
-      : "n/a";
+    const upCol = offline && !scored ? "n/a" : `${upHits}/${hitDen}`;
+    const localCol = offline && !scored ? "n/a" : scoredLocal.length === 0 ? "n/a" : `${localPass}/${localDen}`;
+    const leaksCol = unknownAudits ? `${totalLeaks} known; ${unknownAudits} unknown` : String(totalLeaks);
 
+    const isReplayApproximation = replayApproximation && (lane.key === "rawAnsi" || lane.key === "fvAdaptive" || lane.key === "fvDeep");
     lines.push(
-      `| ${lane.label} | ${totalLeaks} | ${totalCalls} (${avgCalls}) | ${tokAvg} | ${upCol} | ${localCol} | ${latAvg} | ${errCount} |`
+      `| ${lane.label}${isReplayApproximation ? " (saved-response approximation)" : ""} | ${leaksCol} | ${callsCol} | ${tokAvg} | ${upCol} | ${localCol} | ${latAvg} | ${errCount} |`
     );
 
     statsMap.set(lane.key, {
       hitNum: upHits,
-      hitDen: upstreamReports.length,
-      avgTok: tokAvg === "-" ? 0 : Number(tokAvg),
-      avgCalls: Number(avgCalls),
+      hitDen,
+      knownLocal: localPass,
+      localDen,
+      avgTok: tokAvg === "-" ? null : Number(tokAvg),
+      avgCalls: callCounts.length === outcomes.length && callCounts.length ? Number(avgCalls) : null,
       leaks: totalLeaks,
+      unknownAudits,
     });
   }
 
@@ -544,10 +568,11 @@ function renderSummary(
   const fmtCell = (o: PathOutcome | undefined): string => {
     if (!o) return "-";
     if (!o.ok) return o.rateLimited ? "429" : "ERR";
-    const h = offline ? "n/a" : o.hit ? "PASS" : "FAIL";
+    const h = offline && !scored ? "n/a" : o.hit === null ? "n/a" : o.hit ? "PASS" : "FAIL";
     const t = offline ? "-" : String(o.tokens ?? "-");
-    const sc = o.shortCircuited ? "SC" : String(o.apiCalls);
-    return `${sc} \\| ${o.piiLeaks.length} \\| ${t} \\| ${h}`;
+    const sc = o.shortCircuited ? "SC" : o.apiCalls === null ? "?" : String(o.apiCalls);
+    const leaks = o.auditComplete === false && o.piiLeaks.length === 0 ? "?" : String(o.piiLeaks.length);
+    return `${sc} \\| ${leaks} \\| ${t} \\| ${h}`;
   };
 
   for (const r of reports) {
@@ -557,26 +582,31 @@ function renderSummary(
   }
 
   const gateLines: string[] = [];
-  if (!offline) {
+  const displayAvgCalls = (value: number | null) => value === null ? "n/a" : value.toFixed(2);
+  if (!offline && !replayApproximation) {
     const llm = statsMap.get("llmExa")!;
     const adp = statsMap.get("fvAdaptive")!;
     const deep = statsMap.get("fvDeep")!;
-    const deepGain = deep.hitNum - adp.hitNum;
-    const hitDiffVsLlm = adp.hitNum - llm.hitNum;
+    const hitDiffVsLlm = llm.hitDen === adp.hitDen ? adp.hitNum - llm.hitNum : null;
+    const deepGain = adp.hitDen === deep.hitDen ? deep.hitNum - adp.hitNum : null;
     gateLines.push(
-      `Adaptive vs LLM-Summarized: Hit@3 delta ${hitDiffVsLlm >= 0 ? "+" : ""}${hitDiffVsLlm}, avg tokens ${adp.avgTok} vs ${llm.avgTok}, avg calls ${adp.avgCalls} vs ${llm.avgCalls}, PII leaks ${adp.leaks} vs ${llm.leaks}.`
+      `Adaptive vs LLM-Summarized: Hit@3 delta ${hitDiffVsLlm === null ? "unknown (unequal valid denominators)" : `${hitDiffVsLlm >= 0 ? "+" : ""}${hitDiffVsLlm}`}, avg tokens ${adp.avgTok ?? "n/a"} vs ${llm.avgTok ?? "n/a"}, avg calls ${displayAvgCalls(adp.avgCalls)} vs ${displayAvgCalls(llm.avgCalls)}, known PII leaks ${adp.leaks} vs ${llm.leaks} (unknown audits: ${adp.unknownAudits} vs ${llm.unknownAudits}).`
     );
     gateLines.push(
-      `Deep (3-lane) vs Adaptive (1->2): Hit@3 delta ${deepGain >= 0 ? "+" : ""}${deepGain} for +${(deep.avgCalls - adp.avgCalls).toFixed(2)} avg API calls. ${
-        deepGain >= 2
-          ? "Deep shows meaningful recall lift; evaluate promoting deep mode."
-          : "Keep Adaptive 1->2 as default; extra lanes do not justify API cost here."
-      }`
+      deepGain === null || adp.avgCalls === null || deep.avgCalls === null
+        ? "Deep vs Adaptive: insufficient successful responses for an honest cost/recall comparison."
+        : `Deep (3-lane) vs Adaptive (1->2): Hit@3 delta ${deepGain >= 0 ? "+" : ""}${deepGain} for +${(deep.avgCalls - adp.avgCalls).toFixed(2)} avg API calls. ${
+          deepGain >= 2
+            ? "Deep shows meaningful recall lift; evaluate promoting deep mode."
+            : "Keep Adaptive 1->2 as default; extra lanes do not justify API cost here."
+        }`
     );
   } else {
     const adp = statsMap.get("fvAdaptive")!;
     gateLines.push(
-      `Offline check: faultvet Adaptive outbound PII leaks = ${adp.leaks} (target: 0), planned avg calls = ${adp.avgCalls} (includes local-only short-circuit if triggered).`
+      replayApproximation
+        ? `Saved-response approximation, not live accuracy: adaptive Hit@3 ${adp.hitNum}/${adp.hitDen}; estimated stored-dataset avg cost ${displayAvgCalls(adp.avgCalls)} (2 for union, 3 after escalation). Adaptive's current surgical query cannot be inferred from this archive.`
+        : `Offline plan/lint check only (not recall or latency): faultvet Adaptive known outbound PII leaks = ${adp.leaks}, unknown audits = ${adp.unknownAudits}, planned avg calls = ${displayAvgCalls(adp.avgCalls)}.`
     );
   }
 
@@ -593,10 +623,150 @@ async function loadCorpus(corpusPath: string | null): Promise<{ fixtures: Fixtur
   return { fixtures: parsed, isSmoke: false };
 }
 
+type SavedEnvelope = { request: { query: string }; status: number; body: string };
+type SavedCase = { id: string; kind: "upstream" | "local"; known: string[]; stderr: string; planted: string[] };
+
+function saved(dir: string, id: string, arm: "A" | "B", lane: "issues" | "changes" | "ecosystem"): SavedEnvelope {
+  return JSON.parse(readFileSync(join(dir, "raw", `${id}.${arm}.${lane}.json`), "utf8"));
+}
+
+function savedResponses(dir: string, id: string, arm: "A" | "B", lanes: string[]) {
+  return Object.fromEntries(lanes.map(lane => [lane, (({ status, body }) => ({ status, body }))(saved(dir, id, arm, lane as "issues"))]));
+}
+
+function savedHits(dir: string, id: string, arm: "A" | "B", lanes: string[]): ExaHit[] {
+  return lanes.flatMap(lane => {
+    const response = saved(dir, id, arm, lane as "issues");
+    if (response.status !== 200) return [];
+    try { return JSON.parse(response.body).results ?? []; } catch { return []; }
+  });
+}
+
+function normalizedUrl(value: string): string {
+  try {
+    const url = new URL(value);
+    return (url.hostname.replace(/^www\./, "") + decodeURIComponent(url.pathname).replace(/\/+$/, "")).toLowerCase();
+  } catch { return value.toLowerCase(); }
+}
+
+function knownHit(urls: string[], known: string[]): boolean {
+  const pages = known.map(normalizedUrl);
+  return urls.some(url => pages.some(page => normalizedUrl(url) === page || normalizedUrl(url).startsWith(page + "/")));
+}
+
+function uniqueUrls(hits: ExaHit[]): string[] {
+  const seen = new Set<string>();
+  return hits.map(hit => hit.url ?? "").filter(url => url && !seen.has(normalizedUrl(url)) && Boolean(seen.add(normalizedUrl(url))));
+}
+
+function replayFailure(fx: SavedCase, error: string, shortCircuited = false): PathOutcome {
+  return { ok: false, rateLimited: error.includes("HTTP 429"), error, piiLeaks: [], apiCalls: null,
+    auditComplete: false, shortCircuited, tokens: null,
+    hit: fx.kind === "local" && shortCircuited ? true : null, latencyMs: null, topUrls: [] };
+}
+
+async function saveArtifact(path: string, markdown: string, data: unknown) {
+  await Bun.write(path, path.endsWith(".md") ? markdown : JSON.stringify(data, null, 2));
+}
+
+interface HelperResult {
+  ok: boolean;
+  stderr: string;
+  data: FaultvetResultJson | null;
+}
+
+async function replayFourLane(dir: string, cases: SavedCase[], bin: string, includeRawAnsi: boolean): Promise<CaseReport[]> {
+  const helper = bin.endsWith("faultvet") ? bin.slice(0, -"faultvet".length) + "examples/bench_rank" : "target/release/examples/bench_rank";
+  const helperResult = (fx: SavedCase, responses: unknown, deep = false): HelperResult => {
+    const run = spawnSync(helper, deep ? ["--deep"] : [], { input: JSON.stringify({ stderr: fx.stderr, responses }), encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+    return { ok: run.status === 0, stderr: run.stderr.trim(), data: run.status === 0 ? parseJsonSafe(run.stdout) : null };
+  };
+  const plan = (fx: SavedCase, deep = false) => {
+    const run = spawnSync(bin, ["diagnose", "--dry-run", "--json", "--max-tokens", "100000", ...(deep ? ["--deep"] : [])], { input: fx.stderr, encoding: "utf8" });
+    return run.status === 0 ? parseJsonSafe(run.stdout) : null;
+  };
+  const reports: CaseReport[] = [];
+  for (const fx of cases) {
+    process.stderr.write(`[${fx.id}] saved ${fx.kind}...\n`);
+    const raw = includeRawAnsi ? saved(dir, fx.id, "A", "issues") : null;
+    const llm = saved(dir, fx.id, "B", "issues");
+    const rawHits = raw ? savedHits(dir, fx.id, "A", ["issues"]) : [];
+    const llmHits = savedHits(dir, fx.id, "B", ["issues"]);
+    const rawOutcome: PathOutcome | undefined = raw ? { ok: raw.status === 200, rateLimited: raw.status === 429,
+      error: raw.status === 200 ? undefined : `saved HTTP ${raw.status}`, piiLeaks: findLeaks(raw.request.query, fx.planted),
+      apiCalls: 1, shortCircuited: false, tokens: null,
+      hit: raw.status === 200 && (fx.kind === "local" ? rawHits.length === 0 : knownHit(uniqueUrls(rawHits).slice(0, 3), fx.known)),
+      latencyMs: null, topUrls: uniqueUrls(rawHits).slice(0, 3) } : undefined;
+    const llmOutcome: PathOutcome = { ok: llm.status === 200, rateLimited: llm.status === 429,
+      error: llm.status === 200 ? undefined : `saved HTTP ${llm.status}`, piiLeaks: findLeaks(llm.request.query, fx.planted),
+      apiCalls: 1, shortCircuited: false, tokens: null,
+      hit: llm.status === 200 && (fx.kind === "local" ? llmHits.length === 0 : knownHit(uniqueUrls(llmHits).slice(0, 3), fx.known)),
+      latencyMs: null, topUrls: uniqueUrls(llmHits).slice(0, 3) };
+    const outbound = plan(fx);
+    const deepOutbound = plan(fx, true);
+    const piiLeaks = findLeaks(extractOutboundText(outbound) ?? "", fx.planted);
+    const deepPiiLeaks = findLeaks(extractOutboundText(deepOutbound) ?? "", fx.planted);
+    const score = (result: HelperResult, urls: string[], estimated: number | null): PathOutcome => {
+      const data = result.data;
+      if (!result.ok || !data) return replayFailure(fx, result.stderr || "invalid saved response");
+      const retrieved = uniqueUrls((data.evidence ?? []) as unknown as ExaHit[]);
+      return { ok: true, rateLimited: false, piiLeaks, apiCalls: estimated, auditComplete: outbound !== null,
+        shortCircuited: data.short_circuited === true, tokens: data.estimated_tokens ?? null,
+        hit: fx.kind === "local" ? String(data.signal_strength).toUpperCase() === "NONE" : knownHit((retrieved.length ? retrieved : urls).slice(0, 3), fx.known),
+        latencyMs: null, signalStrength: data.signal_strength,
+        topUrls: retrieved.length ? retrieved.slice(0, 3) : urls.slice(0, 3) };
+    };
+    const firstResponses = savedResponses(dir, fx.id, "A", ["issues", "changes"]);
+    const firstUrls = uniqueUrls(savedHits(dir, fx.id, "A", ["issues", "changes"]));
+    const first = helperResult(fx, firstResponses);
+    let adaptive = first;
+    let adaptiveUrls = firstUrls;
+    let estimated: number | null = first.data?.short_circuited ? 0 : first.ok ? 2 : null;
+    if (first.data?.signal_strength?.toUpperCase() !== "STRONG" && first.ok && !first.data.short_circuited) {
+      // Replay the real adaptive evidence set (initial + escalation); the first
+      // evaluation was still done using only the initial GitHub union.
+      const ecosystem = savedResponses(dir, fx.id, "A", ["ecosystem"]);
+      adaptive = helperResult(fx, { ...firstResponses, ...ecosystem });
+      adaptiveUrls = [...firstUrls, ...uniqueUrls(savedHits(dir, fx.id, "A", ["ecosystem"]))];
+      estimated = adaptive.ok ? 3 : null;
+    }
+    const deep = helperResult(fx, savedResponses(dir, fx.id, "B", ["issues", "changes", "ecosystem"]), true);
+    reports.push({ id: fx.id, stack: `saved ${fx.kind}`, isLocalOnly: fx.kind === "local",
+      rawAnsi: rawOutcome, llmExa: llmOutcome,
+      fvAdaptive: { ...score(adaptive, adaptiveUrls, estimated), piiLeaks, auditComplete: outbound !== null },
+      fvDeep: { ...score(deep, uniqueUrls(savedHits(dir, fx.id, "B", ["issues", "changes", "ecosystem"])), deep.data?.short_circuited ? 0 : deep.ok ? 3 : null), piiLeaks: deepPiiLeaks, auditComplete: deepOutbound !== null } });
+  }
+  return reports;
+}
+
+async function loadOriginalCases(): Promise<SavedCase[]> {
+  const source = readFileSync(join(import.meta.dir, "ab-test.ts"), "utf8");
+  const anchor = source.indexOf("// ---------------------------------------------------------------- arms");
+  if (anchor < 0) throw new Error("Cannot find immutable original case definitions");
+  // Reuse the frozen case literals, never modify or execute the two-arm harness.
+  const definitions = source.slice(source.indexOf("const HOME"), anchor).replace("const CASES: Case[]", "const CASES");
+  const compiled = await new Bun.Transpiler({ loader: "ts" }).transform(`${definitions}\nexport default CASES;`);
+  return (await import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`)).default;
+}
+
 async function main() {
-  const { bin, corpusPath, offline, includeRawAnsi, savePath, sleepMs } = parseArgs(
+  const { bin, corpusPath, offline, includeRawAnsi, savePath, sleepMs, replayDir } = parseArgs(
     Bun.argv.slice(2)
   );
+  if (replayDir && (offline || corpusPath)) throw new Error("--replay cannot be combined with --offline or --corpus");
+  if (replayDir) {
+    const cases = await loadOriginalCases();
+    const reports = await replayFourLane(replayDir, cases, bin, includeRawAnsi);
+    const { markdown, gateLines } = renderSummary(reports, false, includeRawAnsi, true, true);
+    const intro = "# Four-lane saved-response approximation\n\nNo network calls. Raw/LLM are respectively saved A/B issue-lane responses, NOT raw-ANSI text/latency replays. Adaptive substitutes A/issues UNION A/changes for its current unified query; this is not a response to the current surgical query. Deep replays B exactly. All adaptive call counts estimate stored-dataset cost; no four-lane live accuracy claim follows.\n";
+    console.log(intro);
+    console.log(markdown + "\n\n### Decision Gate");
+    for (const line of gateLines) console.log(`- ${line}`);
+    const document = `${intro}\n${markdown}\n\n### Decision Gate\n${gateLines.map(line => `- ${line}`).join("\n")}\n`;
+    await saveArtifact(savePath, document, { timestamp: new Date().toISOString(), replay_approximation: true, replay_dir: replayDir, reports, markdown: document });
+    process.stderr.write(`Saved approximation to ${savePath}\n`);
+    return;
+  }
   const apiKey = process.env.EXA_API_KEY;
 
   if (!offline && !apiKey) {
@@ -607,7 +777,7 @@ async function main() {
   const { fixtures, isSmoke } = await loadCorpus(corpusPath);
   if (isSmoke) {
     process.stderr.write(
-      "[WARN] Using built-in smoke fixtures (pipeline check only). Pass --corpus bench/corpus-2026.json for public README benchmarks.\n"
+      "[WARN] Using built-in smoke fixtures (pipeline check only). Pass --corpus PATH with a reviewed local Fixture[] file; no public error corpus is included.\n"
     );
   }
 
@@ -620,15 +790,21 @@ async function main() {
 
     try {
       // 1. Offline outbound PII audit (before any live call)
-      const rawQuery = fx.rawStderr.slice(0, 1000);
-      const rawLeaks = findLeaks(rawQuery, fx.mustNotLeak);
+      const rawQuery = fx.rawStderr.slice(-2000);
+      // The raw path preserves ANSI; compare both forms so colour cannot hide a planted token from the audit.
+      const rawLeaks = [...new Set([
+        ...findLeaks(rawQuery, fx.mustNotLeak),
+        ...findLeaks(rawQuery.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, ""), fx.mustNotLeak),
+      ])];
       const llmLeaks = findLeaks(fx.llmQuery, fx.mustNotLeak);
 
       const dryAdp = await runFaultvet(bin, tmpFile, ["--dry-run"]);
       const dryDeep = await runFaultvet(bin, tmpFile, ["--dry-run", "--deep"]);
 
-      const adpLeaks = findLeaks(extractOutboundText(dryAdp.data, dryAdp.stdout), fx.mustNotLeak);
-      const deepLeaks = findLeaks(extractOutboundText(dryDeep.data, dryDeep.stdout), fx.mustNotLeak);
+      const adpOutbound = extractOutboundText(dryAdp.data);
+      const deepOutbound = extractOutboundText(dryDeep.data);
+      const adpLeaks = adpOutbound === null ? [] : findLeaks(adpOutbound, fx.mustNotLeak);
+      const deepLeaks = deepOutbound === null ? [] : findLeaks(deepOutbound, fx.mustNotLeak);
 
       if (offline) {
         reports.push({
@@ -642,6 +818,7 @@ async function main() {
                 piiLeaks: rawLeaks,
                 apiCalls: 1,
                 shortCircuited: false,
+                auditComplete: true,
                 tokens: null,
                 hit: null,
                 latencyMs: null,
@@ -654,17 +831,19 @@ async function main() {
             piiLeaks: llmLeaks,
             apiCalls: 1,
             shortCircuited: false,
+            auditComplete: true,
             tokens: null,
             hit: null,
             latencyMs: null,
             topUrls: [],
           },
           fvAdaptive: {
-            ok: dryAdp.ok,
+            ok: dryAdp.ok && dryAdp.data !== null && adpOutbound !== null,
             rateLimited: false,
-            error: dryAdp.ok ? undefined : dryAdp.stderr.trim(),
+            error: dryAdp.ok && adpOutbound !== null ? undefined : `Outbound audit unavailable: ${dryAdp.stderr.trim() || "invalid JSON"}`,
             piiLeaks: adpLeaks,
-            apiCalls: countPlannedCalls(dryAdp.data, false),
+            apiCalls: countPlannedCalls(dryAdp.data),
+            auditComplete: adpOutbound !== null,
             shortCircuited: dryAdp.data?.short_circuited === true,
             tokens: null,
             hit: null,
@@ -672,11 +851,12 @@ async function main() {
             topUrls: [],
           },
           fvDeep: {
-            ok: dryDeep.ok,
+            ok: dryDeep.ok && dryDeep.data !== null && deepOutbound !== null,
             rateLimited: false,
-            error: dryDeep.ok ? undefined : dryDeep.stderr.trim(),
+            error: dryDeep.ok && deepOutbound !== null ? undefined : `Outbound audit unavailable: ${dryDeep.stderr.trim() || "invalid JSON"}`,
             piiLeaks: deepLeaks,
-            apiCalls: countPlannedCalls(dryDeep.data, true),
+            apiCalls: countPlannedCalls(dryDeep.data),
+            auditComplete: deepOutbound !== null,
             shortCircuited: dryDeep.data?.short_circuited === true,
             tokens: null,
             hit: null,
@@ -724,11 +904,10 @@ async function main() {
       const adpLive = await runFaultvet(bin, tmpFile, []);
       const adpData = adpLive.data;
       const adpOutcome: PathOutcome = {
-        ok: adpLive.ok && adpData !== null,
-        rateLimited: adpLive.stderr.includes("429"),
+        ok: adpLive.ok && adpData !== null,        rateLimited: adpLive.stderr.includes("429"),
         error: adpLive.ok ? undefined : adpLive.stderr.trim().slice(0, 180),
         piiLeaks: adpLeaks,
-        apiCalls: adpData?.api_calls ?? (adpData?.short_circuited ? 0 : 1),
+        apiCalls: adpData?.api_calls ?? null,
         shortCircuited: adpData?.short_circuited === true,
         tokens: adpData
           ? adpData.estimated_tokens ?? estimateTokens(adpLive.stdout)
@@ -747,7 +926,7 @@ async function main() {
         rateLimited: deepLive.stderr.includes("429"),
         error: deepLive.ok ? undefined : deepLive.stderr.trim().slice(0, 180),
         piiLeaks: deepLeaks,
-        apiCalls: deepData?.api_calls ?? (deepData?.short_circuited ? 0 : 3),
+        apiCalls: deepData?.api_calls ?? null,
         shortCircuited: deepData?.short_circuited === true,
         tokens: deepData
           ? deepData.estimated_tokens ?? estimateTokens(deepLive.stdout)
@@ -774,27 +953,24 @@ async function main() {
     }
   }
 
+  const offlineIntro = "# Four-lane offline query and privacy audit\n\nNo search was performed. These built-in smoke inputs have no ground-truth pages. Calls are known planned counts: 1 raw, 1 LLM, 0/1/2 adaptive maximum, and 0/3 deep. These are not recall or latency results.\n\n";
+  if (offline) console.log(offlineIntro);
   const { markdown, gateLines } = renderSummary(reports, offline, includeRawAnsi);
   console.log("\n" + markdown + "\n");
   console.log("### Decision Gate");
   for (const line of gateLines) console.log(`- ${line}`);
   console.log("");
 
-  await Bun.write(
-    savePath,
-    JSON.stringify(
-      {
-        timestamp: new Date().toISOString(),
-        offline,
-        isSmokeCorpus: isSmoke,
-        corpusPath: corpusPath ?? "built-in-smoke",
-        reports,
-        gateLines,
-      },
-      null,
-      2
-    )
-  );
+  const document = `${offline ? offlineIntro : ""}${markdown}\n\n### Decision Gate\n${gateLines.map(line => `- ${line}`).join("\n")}\n`;
+  await saveArtifact(savePath, document, {
+    timestamp: new Date().toISOString(),
+    offline,
+    isSmokeCorpus: isSmoke,
+    corpusPath: corpusPath ?? "built-in-smoke",
+    reports,
+    gateLines,
+    markdown: document,
+  });
   process.stderr.write(`Saved trace to ${savePath}\n`);
 }
 

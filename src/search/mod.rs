@@ -212,7 +212,7 @@ fn without_aliases(text: &str) -> String {
 pub fn without_placeholders(text: &str) -> String {
     static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r#"<(?:LOCAL_PATH|SECRET|PRIVATE_IP|IP|INTERNAL_HOST|PRIVATE_REPO|PROJECT|PII|ADDR|UUID|TIME|PID|EMAIL|USER|HOST|HEX|MAC)>(?:[/:@][^\s"'`()]*)?"#,
+            r#"<(?:LOCAL_PATH|SECRET|PRIVATE_IP|IP|INTERNAL_HOST|PRIVATE_REPO|PROJECT|PII|ADDR|UUID|TIME|PID|EMAIL|USER|HOST|HEX|MAC|REDACTED_HIGH_ENTROPY)>(?:[/:@][^\s"'`()]*)?|\[REDACTED_HIGH_ENTROPY\]"#,
         )
         .expect("placeholder regex")
     });
@@ -255,4 +255,67 @@ fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> 
     text.get(..prefix.len())
         .filter(|head| head.eq_ignore_ascii_case(prefix))
         .map(|_| &text[prefix.len()..])
+}
+
+/// A purely local signature should not be sent to a search index. A stack
+/// frame in an installed dependency overrides the local-code pattern: the
+/// error might be in a third-party release even though application syntax is
+/// also present. This function only decides whether to search.
+pub fn is_local_only(signature: &ErrorSignature) -> bool {
+    if signature.upstream_targets.is_empty() && has_local_pattern(signature) {
+        if !signature.has_third_party_frame {
+            return true;
+        }
+        return signature.error_code.as_deref().is_none_or(typescript_code);
+    }
+    false
+}
+
+fn has_local_pattern(signature: &ErrorSignature) -> bool {
+    signature
+        .error_code
+        .as_deref()
+        .is_some_and(|code| typescript_code(code) || is_local_builtin_code(code))
+}
+
+fn typescript_code(code: &str) -> bool {
+    matches!(code, "TS2304" | "TS2339" | "TS2345" | "TS2322")
+}
+
+fn is_local_builtin_code(code: &str) -> bool {
+    matches!(
+        code,
+        "SyntaxError"
+            | "AttributeError"
+            | "NameError"
+            | "IndentationError"
+            | "KeyError"
+            | "ReferenceError"
+    )
+}
+
+/// Adaptive search: a single unified GitHub query covering issues, PRs and
+/// releases, followed by the ecosystem query only when the first is not strong.
+/// `Changes` remains part of the opt-in deep planner, not this two-call path.
+pub fn adaptive_plan(all: Vec<SearchQuery>) -> Vec<SearchQuery> {
+    all.into_iter()
+        .filter(|q| q.lane != Lane::Changes)
+        .map(|mut q| {
+            if q.lane == Lane::Issues {
+                let base = q.query.strip_prefix("GitHub issue: ").unwrap_or(&q.query);
+                q.query = truncate_chars(
+                    &format!("GitHub issue pull request release {base}"),
+                    MAX_QUERY_CHARS,
+                );
+            }
+            q
+        })
+        .collect()
+}
+
+/// Additional adaptive-only protection for vague TypeScript diagnostics. A
+/// caller explicitly requesting a deep dossier can still test these signatures
+/// against saved or mocked results.
+pub fn is_adaptive_local_only(signature: &ErrorSignature) -> bool {
+    is_local_only(signature)
 }

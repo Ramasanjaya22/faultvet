@@ -119,6 +119,14 @@ impl LogDistiller for TsDistiller {
         symbols.extend(symbols_in(&message));
         symbols.retain(|s| !packages.iter().any(|p| p == s));
 
+        let has_third_party_frame = log.lines().any(|line| {
+            let t = line.trim_start();
+            t.starts_with("at ")
+                && (line.contains("node_modules/")
+                    || line.contains("node_modules\\")
+                    || line.contains(".pnpm/"))
+        });
+
         Distilled {
             error_code: headline.code,
             message,
@@ -127,6 +135,7 @@ impl LogDistiller for TsDistiller {
             packages,
             import_names: false,
             runtime: runtime(log),
+            has_third_party_frame,
         }
     }
 }

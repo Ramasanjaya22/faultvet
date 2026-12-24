@@ -1,0 +1,10 @@
+POST /search HTTP/1.1
+content-type: application/json
+accept: */*
+x-api-key: test-only-key
+user-agent: faultvet/0.1.0
+accept-encoding: gzip
+host: 127.0.0.1:40759
+content-length: 197
+
+{"contents":{"highlights":{"maxCharacters":600}},"includeDomains":["github.com"],"numResults":5,"query":"GitHub issue pull request release lodash ERR_MODULE_NOT_FOUND Cannot find package 'lodash'"}

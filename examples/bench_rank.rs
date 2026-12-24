@@ -45,15 +45,60 @@ impl SearchProvider for Replay {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let mut args = std::env::args().skip(1);
+    let mut overlap = false;
+    let mut deep = false;
+    let mut cwd = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--overlap" => overlap = true,
+            "--deep" => deep = true,
+            "--cwd" => {
+                cwd = Some(std::path::PathBuf::from(
+                    args.next().expect("--cwd needs a path"),
+                ))
+            }
+            "--semver" => {
+                let local = args.next().expect("local version");
+                let release = args.next().expect("release version");
+                println!(
+                    "{:?}",
+                    faultvet::dossier::parse_semver_delta(&local, &release)
+                );
+                return Ok(());
+            }
+            _ => anyhow::bail!(
+                "usage: bench_rank [--deep] [--cwd PATH] | --overlap | --semver LOCAL RELEASE"
+            ),
+        }
+    }
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text)?;
     let input: Input = serde_json::from_str(&text)?;
     let report = prepare_local(&Request {
         stderr: input.stderr,
+        cwd,
+        deep,
         // Large enough that nothing is cut from the report.
         max_tokens: 100_000,
         ..Request::default()
     })?;
+    if overlap {
+        let hits: Vec<SearchHit> = input
+            .responses
+            .values()
+            .filter(|response| response.status == 200)
+            .map(|response| parse_response(&response.body))
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string(&faultvet::dossier::audit_overlap(&report.signature, &hits))?
+        );
+        return Ok(());
+    }
     let dossier = investigate(&report, &Replay(input.responses), LANE_TIMEOUT).await?;
     println!("{}", faultvet::output::json(&report, &dossier));
     Ok(())

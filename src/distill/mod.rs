@@ -110,6 +110,8 @@ pub struct ErrorSignature {
     pub symbols: Vec<String>,
     pub upstream_targets: Vec<TargetLib>,
     pub env_signal: EnvSignal,
+    /// A frame resolved inside an installed dependency, not application code.
+    pub has_third_party_frame: bool,
 }
 
 /// What a language distiller extracts; `distill` normalises and bounds it.
@@ -123,6 +125,8 @@ pub struct Distilled {
     /// `packages` were read as Python import names, not distribution names.
     pub import_names: bool,
     pub runtime: Option<String>,
+    /// A stack frame from an installed third-party package.
+    pub has_third_party_frame: bool,
 }
 
 pub trait LogDistiller: Sync {
@@ -277,6 +281,7 @@ fn extract(log: &str, hint: LangHint) -> ErrorSignature {
         symbols,
         upstream_targets: targets,
         env_signal: EnvSignal::current(found.runtime),
+        has_third_party_frame: found.has_third_party_frame,
     }
 }
 
@@ -292,7 +297,14 @@ fn generic(log: &str) -> Distilled {
         })
         .or_else(|| lines().next_back())
         .unwrap_or("");
+    // Even a bare exception line is recognisable without a runtime banner or
+    // stack frame. This lets the pre-wire gate protect a local syntax error.
+    let code = Regex::new(r"^(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*(?:Error|Exception))\b")
+        .expect("generic error-class regex")
+        .captures(message)
+        .map(|captures| captures[1].to_string());
     Distilled {
+        error_code: code,
         message: message.to_string(),
         ..Distilled::default()
     }

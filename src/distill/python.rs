@@ -111,6 +111,7 @@ impl LogDistiller for PythonDistiller {
             .iter()
             .filter_map(|line| site_package(line))
             .partition(|name| matches!(name.as_str(), "_pytest" | "pluggy" | "_virtualenv"));
+        let has_third_party_frame = !libraries.is_empty();
         for module in libraries {
             add(&mut packages, &module);
         }
@@ -131,6 +132,7 @@ impl LogDistiller for PythonDistiller {
             packages,
             import_names: true,
             runtime: Some("python".into()),
+            has_third_party_frame,
         }
     }
 }
@@ -453,5 +455,6 @@ fn resolver(log: &str) -> Option<Distilled> {
         packages,
         import_names: false,
         runtime: Some("python".into()),
+        has_third_party_frame: false,
     })
 }

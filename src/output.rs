@@ -16,6 +16,8 @@ pub struct Report {
     pub queries: Vec<SearchQuery>,
     pub scrub_stats: ScrubStats,
     pub max_tokens: usize,
+    pub deep: bool,
+    pub short_circuited: bool,
     /// For cleaning what comes back from the web.
     pub scrubber: Scrubber,
 }
@@ -73,6 +75,9 @@ pub fn enforce_budget(text: String, max_tokens: usize) -> String {
 }
 
 fn signal_line(dossier: &Dossier) -> String {
+    if dossier.short_circuited {
+        return "**Upstream Signal:** `NONE` (local-only signature, 0 searches)\n".to_string();
+    }
     let label = dossier.signal_strength.label();
     let hits = dossier.matching_hits;
     let kind = match dossier.signal_strength {
@@ -101,9 +106,23 @@ fn evidence_block(index: usize, evidence: &Evidence, quote: usize) -> String {
     );
     let date = evidence.published_date.as_deref().unwrap_or("unknown");
     block.push_str(&format!(" _(published: {date})_\n"));
+    if let Some(delta) = &evidence.semver_delta {
+        block.push_str(&format!(
+            "   _Local version delta: {delta}; not a fix verdict._\n"
+        ));
+    }
     // One short quote: the report is read in a narrow sidebar.
     if let Some(first) = evidence.scrubbed_highlights.first().filter(|_| quote > 0) {
-        block.push_str(&format!("   > {}\n", truncate_chars(first, quote)));
+        let source = evidence
+            .url
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;");
+        let untrusted = truncate_chars(first, quote)
+            .replace("</untrusted_web_evidence", "< /untrusted_web_evidence");
+        block.push_str(&format!(
+            "   > <untrusted_web_evidence source=\"{source}\">{untrusted}</untrusted_web_evidence>\n"
+        ));
     }
     block
 }
@@ -153,7 +172,7 @@ pub fn markdown(report: &Report, dossier: &Dossier) -> String {
             }
         }
         body.push_str(&failed_lanes(&dossier.lane_failures));
-        with_footer(&body, report, report.queries.len())
+        with_footer(&body, report, dossier.api_calls)
     };
     let fits = |text: &str| estimate_tokens(text) <= report.max_tokens;
 
@@ -175,18 +194,12 @@ pub fn markdown(report: &Report, dossier: &Dossier) -> String {
     }
     // The headline and the audit line are never the part that gets cut.
     let head = signal_line(dossier) + &signature_lines(&report.signature);
-    let footer = with_footer("", report, report.queries.len());
+    let footer = with_footer("", report, dossier.api_calls);
     let room = report
         .max_tokens
         .saturating_mul(4)
         .saturating_sub(footer.chars().count() + 12);
-    with_footer(&truncate_chars(&head, room), report, report.queries.len())
-}
-
-#[derive(Serialize)]
-struct PrivacyAudit<'a> {
-    scrub_stats: &'a ScrubStats,
-    live_queries: usize,
+    with_footer(&truncate_chars(&head, room), report, dossier.api_calls)
 }
 
 #[derive(Serialize)]
@@ -199,7 +212,12 @@ struct DossierJson<'a> {
     signature: &'a ErrorSignature,
     evidence: &'a [Evidence],
     lane_failures: &'a [LaneFailure],
-    privacy_audit: PrivacyAudit<'a>,
+    short_circuited: bool,
+    api_calls: usize,
+    lanes_executed: &'a [crate::search::Lane],
+    scrub_stats: &'a ScrubStats,
+    dry_run: Option<bool>,
+    estimated_tokens: usize,
 }
 
 pub fn json(report: &Report, dossier: &Dossier) -> String {
@@ -215,11 +233,14 @@ pub fn json(report: &Report, dossier: &Dossier) -> String {
             signature: &signature,
             evidence: &evidence,
             lane_failures: &dossier.lane_failures,
-            privacy_audit: PrivacyAudit {
-                scrub_stats: &report.scrub_stats,
-                live_queries: report.queries.len(),
-            },
+            short_circuited: dossier.short_circuited,
+            api_calls: dossier.api_calls,
+            lanes_executed: &dossier.lanes_executed,
+            scrub_stats: &report.scrub_stats,
+            dry_run: None,
+            estimated_tokens: 0,
         })
+        .map(with_estimated_tokens)
         .unwrap_or_default();
         if estimate_tokens(&body) <= report.max_tokens {
             return body;
@@ -242,11 +263,34 @@ pub fn json(report: &Report, dossier: &Dossier) -> String {
     }
 }
 
+/// Adds a self-consistent size field without ever slicing structured JSON.
+fn with_estimated_tokens(body: String) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&body) else {
+        return body;
+    };
+    let mut tokens = estimate_tokens(&body);
+    for _ in 0..4 {
+        value["estimated_tokens"] = serde_json::json!(tokens);
+        let text = serde_json::to_string(&value).unwrap_or_else(|_| body.clone());
+        let updated = estimate_tokens(&text);
+        if updated == tokens {
+            return text;
+        }
+        tokens = updated;
+    }
+    serde_json::to_string(&value).unwrap_or(body)
+}
+
 /// What was replaced, by kind. Kinds with nothing to report are left out.
 fn redactions(stats: &ScrubStats) -> String {
     let kinds = [
         (stats.local_paths, "local path", "local paths"),
         (stats.secrets, "secret", "secrets"),
+        (
+            stats.high_entropy,
+            "high-entropy secret",
+            "high-entropy secrets",
+        ),
         (stats.ip_addresses, "IP address", "IP addresses"),
         (stats.internal_hosts, "internal host", "internal hosts"),
         (stats.hex_addresses, "memory address", "memory addresses"),
@@ -313,7 +357,11 @@ fn dry_run_body(report: &Report, field: usize, domains: bool) -> String {
 
     out.push_str("\n**3. Outbound queries**\n");
     if report.queries.is_empty() {
-        out.push_str("None: nothing searchable is left after scrubbing.\n");
+        if report.short_circuited {
+            out.push_str("None: local-only signature; upstream lookup skipped.\n");
+        } else {
+            out.push_str("None: nothing searchable is left after scrubbing.\n");
+        }
         return out;
     }
     out.push_str("A live run sends exactly these to api.exa.ai.\n");
@@ -358,6 +406,10 @@ struct DryRunJson<'a> {
     signature: &'a ErrorSignature,
     queries: &'a [SearchQuery],
     scrub_stats: &'a ScrubStats,
+    short_circuited: bool,
+    api_calls: usize,
+    lanes_executed: &'a [crate::search::Lane],
+    estimated_tokens: usize,
 }
 
 pub fn dry_run_json(report: &Report) -> String {
@@ -370,7 +422,12 @@ pub fn dry_run_json(report: &Report) -> String {
             signature: &signature,
             queries: &queries,
             scrub_stats: &report.scrub_stats,
+            short_circuited: report.short_circuited,
+            api_calls: 0,
+            lanes_executed: &[],
+            estimated_tokens: 0,
         })
+        .map(with_estimated_tokens)
         .unwrap_or_default();
         if estimate_tokens(&body) <= report.max_tokens || !shrink(&mut signature, &mut queries) {
             return body;

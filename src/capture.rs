@@ -3,7 +3,8 @@
 //! When input is cut, the partial first line is discarded: a secret or path
 //! sliced in half would lose the prefix the scrubber recognises it by.
 
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::{fs, path::Path};
 
 /// Only the last 256 KB of input are ever looked at.
 pub const MAX_INPUT_BYTES: usize = 256 * 1024;
@@ -33,16 +34,45 @@ pub fn read_tail<R: Read>(mut reader: R, cap: usize) -> io::Result<String> {
         }
     }
     if buf.len() > cap {
-        let cut = (buf.len() - cap + 1) & !1;
-        buf.drain(..cut);
+        into_budget_tail(&mut buf, cap);
         dropped = true;
     }
     let text = encoding.unwrap_or(Encoding::Utf8).decode(&buf);
-    Ok(if dropped {
-        drop_partial_line(&text).to_string()
+    // Lossy UTF-8 replacement can be larger than its source bytes. Keep the
+    // public string bounded too, at a character boundary. Discard exactly one
+    // partial first line, whether the bound came from bytes or decoded chars.
+    let bounded = slice_tail(&text, cap);
+    Ok(if dropped || bounded.len() < text.len() {
+        drop_partial_line(bounded).to_string()
     } else {
-        text
+        bounded.to_string()
     })
+}
+
+/// Read only a log file's bounded tail, rejecting every other kind of path.
+pub fn capture_file_tail(path: &Path) -> io::Result<String> {
+    fn invalid(message: &str) -> io::Error {
+        io::Error::new(io::ErrorKind::InvalidInput, message)
+    }
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() {
+        return Err(invalid("stderr_file must not be a symlink"));
+    }
+    if !metadata.is_file() {
+        return Err(invalid("stderr_file must be a regular file"));
+    }
+    let mut file = fs::File::open(path)?;
+    // Check after opening too: a path is not a guarantee about its inode.
+    if !file.metadata()?.is_file() {
+        return Err(invalid("stderr_file must be a regular file"));
+    }
+    if metadata.len() > MAX_INPUT_BYTES as u64 {
+        file.seek(SeekFrom::End(-(MAX_INPUT_BYTES as i64)))?;
+        // The seek can begin mid-line or mid-codepoint. Reading with a cap one
+        // byte smaller forces the same partial-line discard as streamed input.
+        return read_tail(file, MAX_INPUT_BYTES - 1);
+    }
+    read_tail(file, MAX_INPUT_BYTES)
 }
 
 /// [`read_tail`] over bytes already in memory, at [`MAX_INPUT_BYTES`].
@@ -55,11 +85,25 @@ pub fn tail_str(input: &str, cap: usize) -> &str {
     if input.len() <= cap {
         return input;
     }
+    drop_partial_line(slice_tail(input, cap))
+}
+
+fn into_budget_tail(bytes: &mut Vec<u8>, cap: usize) {
+    if bytes.len() > cap {
+        bytes.drain(..bytes.len() - cap);
+    }
+}
+
+/// A character-boundary slice; the caller decides whether this was a cut.
+fn slice_tail(input: &str, cap: usize) -> &str {
+    if input.len() <= cap {
+        return input;
+    }
     let mut start = input.len() - cap;
     while !input.is_char_boundary(start) {
         start += 1;
     }
-    drop_partial_line(&input[start..])
+    &input[start..]
 }
 
 /// Fails closed: a cut input without any line break yields nothing.
