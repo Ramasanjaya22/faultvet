@@ -8,6 +8,7 @@ use crate::scrub::{ScrubStats, Scrubber};
 use crate::search::SearchQuery;
 
 const NO_SIGNAL: &str = "No matching upstream issues, PRs, or releases found. Treat as a local code or configuration issue.";
+const UNKNOWN_SIGNAL: &str = "Upstream status is unknown because one or more search lanes failed. Empty results from the remaining lanes do not rule out matching upstream issues, PRs, or releases.";
 
 /// What the offline half of the pipeline produced.
 #[derive(Debug, Clone)]
@@ -157,14 +158,24 @@ fn with_footer(body: &str, report: &Report, live_queries: usize) -> String {
     }
 }
 
+fn no_signal_note(dossier: &Dossier) -> Option<&'static str> {
+    (dossier.signal_strength == SignalStrength::None).then_some({
+        if dossier.lane_failures.is_empty() {
+            NO_SIGNAL
+        } else {
+            UNKNOWN_SIGNAL
+        }
+    })
+}
+
 /// The Evidence Dossier. Over budget, quotes shrink first, then the lowest
 /// ranked evidence goes.
 pub fn markdown(report: &Report, dossier: &Dossier) -> String {
     let render = |items: usize, quote: usize| {
         let mut body = signal_line(dossier);
         body.push_str(&signature_lines(&report.signature));
-        if dossier.signal_strength == SignalStrength::None {
-            body.push_str(&format!("\n{NO_SIGNAL}\n"));
+        if let Some(note) = no_signal_note(dossier) {
+            body.push_str(&format!("\n{note}\n"));
         } else if items > 0 {
             body.push_str("\n**Evidence Dossier:**\n");
             for (i, evidence) in dossier.evidence.iter().take(items).enumerate() {
@@ -229,7 +240,7 @@ pub fn json(report: &Report, dossier: &Dossier) -> String {
             signal_strength: dossier.signal_strength,
             matching_hits: dossier.matching_hits,
             matching_lanes: dossier.matching_lanes,
-            note: (dossier.signal_strength == SignalStrength::None).then_some(NO_SIGNAL),
+            note: no_signal_note(dossier),
             signature: &signature,
             evidence: &evidence,
             lane_failures: &dossier.lane_failures,

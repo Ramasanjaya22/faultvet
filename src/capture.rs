@@ -100,7 +100,10 @@ pub fn tail_str(input: &str, cap: usize) -> &str {
 
 fn into_budget_tail(bytes: &mut Vec<u8>, cap: usize) {
     if bytes.len() > cap {
-        bytes.drain(..bytes.len() - cap);
+        // Keep the tail on a UTF-16 code-unit boundary, including the final
+        // truncation after the periodic, already-aligned drain.
+        let cut = (bytes.len() - cap).next_multiple_of(2).min(bytes.len());
+        bytes.drain(..cut);
     }
 }
 
@@ -149,5 +152,25 @@ impl Encoding {
                 .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
                 .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn odd_byte_utf16_stdin_is_aligned_and_kept() {
+        let mut bytes = vec![0xff, 0xfe];
+        for _ in 0..140_000 {
+            bytes.extend_from_slice(b"n\0\n\0");
+        }
+        for byte in "Error: final marker\n".encode_utf16() {
+            bytes.extend_from_slice(&byte.to_le_bytes());
+        }
+        bytes.push(0x7f);
+        let tail = capture_tail(&bytes);
+        assert!(tail.contains("final marker"), "length: {}", tail.len());
+        assert!(tail.len() <= MAX_INPUT_BYTES);
     }
 }

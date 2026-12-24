@@ -125,6 +125,31 @@ async fn run_deep(mock: &Mock) -> (Report, Dossier) {
 }
 
 #[tokio::test]
+async fn empty_hits_with_a_failed_lane_report_unknown_upstream_status() {
+    let mock = Mock::new(
+        Behaviour::Fail("Exa returned HTTP 500"),
+        Behaviour::Hits(vec![]),
+        Behaviour::Hits(vec![]),
+    );
+    let report = report(1200);
+    let dossier = pipeline::investigate(&report, &mock, LONG).await.unwrap();
+    assert_eq!(dossier.signal_strength, SignalStrength::None);
+    assert_eq!(dossier.lane_failures.len(), 1);
+
+    let markdown = faultvet::output::markdown(&report, &dossier);
+    assert!(
+        markdown.contains("Upstream status is unknown"),
+        "{markdown}"
+    );
+    assert!(!markdown.contains("No matching upstream"), "{markdown}");
+    let json: Value = serde_json::from_str(&faultvet::output::json(&report, &dossier)).unwrap();
+    let note = json["note"].as_str().unwrap();
+    assert!(note.contains("unknown"), "{note}");
+    assert!(!note.contains("Treat as a local"), "{note}");
+    assert_eq!(json["lane_failures"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn adaptive_stops_after_a_strong_first_lane_and_escalates_after_weak() {
     let mock = Mock::hits(
         vec![direct("https://github.com/colinhacks/zod/issues/7")],

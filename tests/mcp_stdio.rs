@@ -159,6 +159,23 @@ fn dry_run_call_returns_signature_and_queries() {
 }
 
 #[test]
+fn odd_byte_utf16_stdin_keeps_the_bounded_error() {
+    let mut bytes = vec![0xff, 0xfe];
+    for _ in 0..140_000 {
+        bytes.extend_from_slice(b"n\0\n\0");
+    }
+    for byte in "Error: final marker\n".encode_utf16() {
+        bytes.extend_from_slice(&byte.to_le_bytes());
+    }
+    bytes.push(0x7f);
+    let output = run(&["diagnose", "--dry-run"], &bytes);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("final marker"), "{stdout}");
+    assert!(!stdout.contains("stderr is empty"), "{stdout}");
+}
+
+#[test]
 fn stderr_file_and_deep_mode_return_markdown_and_structured_json() {
     let root = std::env::temp_dir().join(format!("faultvet-mcp-file-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
