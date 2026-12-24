@@ -365,7 +365,7 @@ Limits:
 - The lists were committed before the live run and have not changed since.
 - The logs are synthetic, 164 to 615 characters and uncoloured, so A sent each one
   whole. The run says nothing about what ANSI codes or stack noise do to a search.
-- Two errors print the address of their own answer (`urllib3-libressl`,
+- Two errors print the address of a listed page (`urllib3-libressl`,
   `npm-optional-deps`). A sends it; faultvet removes URLs from queries.
 - Exa returned `publishedDate` for only 74 of the 480 results.
 - Network latency and report tokens were not measured.
