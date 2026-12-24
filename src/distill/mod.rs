@@ -180,7 +180,10 @@ pub fn detect(log: &str) -> Language {
                 r"(?m)^error during build:|Build failed in \d|\[(?:vite|rollup|commonjs)[\w:-]*\]",
                 6,
             ),
-            (r"Module not found|Cannot find (?:module|package)", 4),
+            (
+                r"Module not found|Cannot find (?:module|package)|does not provide an export named ",
+                4,
+            ),
             (r"\.(?:tsx?|jsx?|mjs|cjs)\b", 2),
         ])
     });

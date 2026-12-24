@@ -266,7 +266,7 @@ pub fn is_local_only(signature: &ErrorSignature) -> bool {
         if !signature.has_third_party_frame {
             return true;
         }
-        return signature.error_code.as_deref().is_none_or(typescript_code);
+        return !signature.error_code.as_deref().is_some_and(typescript_code);
     }
     false
 }
@@ -285,12 +285,7 @@ fn typescript_code(code: &str) -> bool {
 fn is_local_builtin_code(code: &str) -> bool {
     matches!(
         code,
-        "SyntaxError"
-            | "AttributeError"
-            | "NameError"
-            | "IndentationError"
-            | "KeyError"
-            | "ReferenceError"
+        "SyntaxError" | "NameError" | "IndentationError" | "ReferenceError"
     )
 }
 

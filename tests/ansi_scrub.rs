@@ -22,6 +22,33 @@ fn assert_no_leak(cases: &[(&str, &[&str])]) {
 }
 
 #[test]
+fn secret_suffixes_never_reach_the_outgoing_queries() {
+    let secret = "a9K2mQ7vX4pL8sR5nT6wY1zB";
+    for suffix in ["", ".TAIL", "+TAIL", "[TAIL"] {
+        let input = format!("Error: password={secret}{suffix}\n");
+        let (text, stats) = scrub(&input);
+        assert!(text.contains("password="), "{text}");
+        assert!(!text.contains(secret) && !text.contains("TAIL"), "{text}");
+        assert_eq!(stats.secrets + stats.high_entropy, 1, "{text}");
+        let report = pipeline::prepare(
+            &pipeline::Request {
+                stderr: input,
+                ..pipeline::Request::default()
+            },
+            Scrubber::new(),
+        )
+        .unwrap();
+        assert_eq!(report.queries.len(), 2, "{report:?}");
+        for query in &report.queries {
+            for fragment in [secret, "TAIL"] {
+                assert!(!query.query.contains(fragment), "{query:?}");
+            }
+        }
+    }
+    assert_no_leak(&[("Error: password=hunter2[TAIL\n", &["hunter2", "TAIL"])]);
+}
+
+#[test]
 fn strips_color_cursor_and_hyperlink_sequences() {
     let input = "\x1b[1;38;5;196merror\x1b[0m \x1b]8;;file:///x\x07link\x1b]8;;\x1b\\ \
                  \x1b[?25l\x1b[2K\x1b[1Gdone\x1b(B\x07";

@@ -196,6 +196,33 @@ fn stderr_file_and_deep_mode_return_markdown_and_structured_json() {
 }
 
 #[test]
+fn relative_stderr_file_uses_the_requested_project_directory() {
+    let root = std::env::temp_dir().join(format!("faultvet-mcp-cwd-{}", std::process::id()));
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        root.join("failure.log"),
+        "Cannot find package 'wrong-server-root'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("failure.log"),
+        "Cannot find package 'right-project'\n",
+    )
+    .unwrap();
+    let replies = session(&[call(
+        1,
+        json!({
+            "stderr_file": "failure.log", "cwd": project.to_str().unwrap(), "dry_run": true
+        }),
+    )]);
+    let body = text(&replies[0]);
+    assert!(body.contains("right-project"), "{body}");
+    assert!(!body.contains("wrong-server-root"), "{body}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_live_call_without_a_key_says_what_to_do() {
     let replies = session(&[call(1, json!({ "stderr": LOG }))]);
     assert_eq!(replies[0]["result"]["isError"], true);

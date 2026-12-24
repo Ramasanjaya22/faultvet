@@ -57,6 +57,34 @@ fn file_capture_uses_only_the_tail_and_decodes_lossily() {
 }
 
 #[test]
+fn large_utf16_file_capture_preserves_its_encoding() {
+    let dir = TempDir::new("utf16-tail");
+    for (label, little_endian) in [("le", true), ("be", false)] {
+        let mut bytes = if little_endian {
+            vec![0xff, 0xfe]
+        } else {
+            vec![0xfe, 0xff]
+        };
+        let text = format!("{}\nError: final-{label} é雪\n", "f".repeat(240_000));
+        bytes.extend(text.encode_utf16().flat_map(|unit| {
+            if little_endian {
+                unit.to_le_bytes()
+            } else {
+                unit.to_be_bytes()
+            }
+        }));
+        let path = dir.join(format!("{label}.log").as_str());
+        std::fs::write(&path, bytes).unwrap();
+        let captured = capture::capture_file_tail(&path).unwrap();
+        assert!(
+            captured.ends_with(&format!("Error: final-{label} é雪\n")),
+            "{label}"
+        );
+        assert!(captured.chars().all(|c| !c.is_control() || c == '\n'));
+    }
+}
+
+#[test]
 fn file_capture_rejects_directories_symlinks_and_fifos() {
     let dir = TempDir::new("file-kinds");
     let target = dir.join("ordinary");
@@ -276,6 +304,65 @@ fn tail_buffer_never_exceeds_its_bound() {
     assert_eq!(tail.total(), 1_000_004);
     assert_eq!(tail.bytes().len(), capture::MAX_INPUT_BYTES);
     assert!(tail.bytes().ends_with(b"last"));
+}
+
+fn invoke_in(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_faultvet"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn truncated_child_output_drops_the_partial_secret_line() {
+    let dir = TempDir::new("child-secret-tail");
+    let out = dir.join("capture.log");
+    let script = r#"import sys; sys.stderr.write('db_password=' + 'A9k2mQ7vX4pL8sR5nT6wY1zB' * 20000 + '.PRIVATETAIL\nError: final marker\n'); sys.exit(3)"#;
+    let output = invoke_in(
+        &dir.0,
+        &[
+            "run",
+            "--out",
+            out.to_str().unwrap(),
+            "--",
+            "python3",
+            "-c",
+            script,
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3));
+    let diagnosis = Command::new(env!("CARGO_BIN_EXE_faultvet"))
+        .args(["diagnose", "--dry-run", "--stderr-file"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(diagnosis.status.success(), "{diagnosis:?}");
+    let text = String::from_utf8(diagnosis.stdout).unwrap();
+    for fragment in ["A9k2mQ7vX4pL8sR5nT6wY1zB", "PRIVATETAIL"] {
+        assert!(!text.contains(fragment), "{text}");
+    }
+    assert!(text.contains("final marker"), "{text}");
+    assert!(out.metadata().unwrap().len() <= capture::MAX_INPUT_BYTES as u64);
+}
+
+#[test]
+fn repeated_default_run_uses_a_new_path_without_overwriting() {
+    let dir = TempDir::new("repeat-run");
+    for (message, code) in [("first", 2), ("second", 3)] {
+        let script = format!("import sys; print({message:?}); sys.exit({code})");
+        let output = invoke_in(&dir.0, &["run", "--", "python3", "-c", &script]);
+        assert_eq!(output.status.code(), Some(code));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Saved failure log tail"));
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.join(".faultvet-last.log")).unwrap(),
+        "first\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join(".faultvet-last-1.log")).unwrap(),
+        "second\n"
+    );
 }
 
 #[test]

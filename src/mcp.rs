@@ -256,20 +256,26 @@ fn arguments(mut args: Map<String, Value>) -> std::result::Result<(Request, bool
         return Err("`dry_run` must be true or false; omit it to search".into());
     }
     let mut take = |name: &str| args.remove(name).filter(|v| !v.is_null());
+    let cwd = match take("cwd") {
+        None => None,
+        Some(Value::String(s)) => (!s.is_empty()).then(|| PathBuf::from(s)),
+        Some(_) => return Err("`cwd` must be a string".into()),
+    };
     let stderr = match (take("stderr"), take("stderr_file")) {
         (Some(Value::String(text)), None) => text,
         (None, Some(Value::String(path))) => {
-            crate::capture::capture_file_tail(std::path::Path::new(&path))
+            // Like the client's log lookup, resolve relative paths in the
+            // requested project, not in the MCP server's working directory.
+            let path = cwd
+                .as_deref()
+                .unwrap_or_else(|| std::path::Path::new(""))
+                .join(path);
+            crate::capture::capture_file_tail(&path)
                 .map_err(|e| ArgumentError::Tool(format!("cannot read `stderr_file`: {e}")))?
         }
         (None, None) => return Err("provide `stderr` or `stderr_file`".into()),
         (Some(_), Some(_)) => return Err("provide only one of `stderr` or `stderr_file`".into()),
         _ => return Err("`stderr` and `stderr_file` must be strings".into()),
-    };
-    let cwd = match take("cwd") {
-        None => None,
-        Some(Value::String(s)) => (!s.is_empty()).then(|| PathBuf::from(s)),
-        Some(_) => return Err("`cwd` must be a string".into()),
     };
     let lang = match take("lang_hint") {
         None => LangHint::Auto,

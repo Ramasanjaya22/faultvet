@@ -484,7 +484,7 @@ fn assignments(text: &str, stats: &mut ScrubStats) -> String {
         r"|credential|auth|cookie|session|dsn|salt|_key|_pass)",
         r"[A-Za-z0-9_.\-]*)",
         r#"(?P<sep>(?:\\?["'])?[ \t]*(?:=>|=|:)[ \t]*)"#,
-        r#"(?P<value>\\"[^"\n]*?\\"|"[^"\n]*"|'[^'\n]*'|`[^`\n]*`|[^\s,;&)\]}\["'`]+)"#,
+        r#"(?P<value>\\"[^"\n]*?\\"|"[^"\n]*"|'[^'\n]*'|`[^`\n]*`|[^\s,;&)\]}"'`]+)"#,
     ));
     let text = replace_counted(text, pair, &mut stats.secrets, |c| {
         let key = c["key"].to_ascii_lowercase();
@@ -556,6 +556,7 @@ fn assignments(text: &str, stats: &mut ScrubStats) -> String {
 fn is_placeholder(value: &str) -> bool {
     regex!(r"^<[A-Z_]+>(?:/(?:node_modules|site-packages)/\S*)?$").is_match(value)
         || value == "[REDACTED_HIGH_ENTROPY]"
+        || value == "[REDACTED_HIGH_ENTROPY"
 }
 
 /// `password: string` in a type error is a type, not a password.
@@ -844,7 +845,7 @@ pub fn is_entropy_secret(token: &str) -> bool {
 fn entropy_gate(text: &str, stats: &mut ScrubStats) -> String {
     static ASSIGNMENT_VALUE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r#"(?i)(?P<prefix>[A-Za-z_][A-Za-z0-9_.\-]{0,63}\s*[:=]\s*)(?P<quote>["']?)(?P<value>[A-Za-z0-9_\-]{24,})"#,
+            r#"(?i)(?P<prefix>[A-Za-z_][A-Za-z0-9_.\-]{0,63}\s*[:=]\s*)(?P<quote>["']?)(?P<value>[A-Za-z0-9_\-]{24,}[^\s,;&)\]}"'`]*)"#,
         )
         .expect("entropy assignment regex")
     });

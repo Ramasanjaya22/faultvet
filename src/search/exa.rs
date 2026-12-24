@@ -77,9 +77,9 @@ pub fn request_body(query: &SearchQuery) -> Value {
     })
 }
 
-/// The default endpoint is fixed HTTPS. A loopback-only override permits an
-/// actual local HTTP request in the zero-retry regression test. No error text
-/// includes the URL, so an accidental credential in its userinfo cannot leak.
+/// The default endpoint is fixed HTTPS. An override is restricted to a
+/// loopback host; plain HTTP additionally requires the test-only opt-in. No
+/// error text includes the URL, so an accidental credential cannot leak.
 fn endpoint_from_env() -> Result<reqwest::Url> {
     let Ok(value) = std::env::var(ENDPOINT_VAR) else {
         return Ok(reqwest::Url::parse(ENDPOINT).expect("fixed Exa URL"));
@@ -87,17 +87,16 @@ fn endpoint_from_env() -> Result<reqwest::Url> {
     let endpoint = reqwest::Url::parse(value.trim()).context("parsing EXA_ENDPOINT")?;
     let test_http =
         std::env::var_os("FAULTVET_TEST_HTTP").as_deref() == Some(std::ffi::OsStr::new("1"));
-    let local_http = test_http
-        && endpoint.scheme() == "http"
-        && endpoint.host_str().is_some_and(|host| {
-            host == "localhost"
-                || host
-                    .parse::<std::net::IpAddr>()
-                    .is_ok_and(|ip| ip.is_loopback())
-        });
-    if endpoint.scheme() != "https" && !local_http {
+    let loopback = endpoint.host_str().is_some_and(|host| {
+        host == "localhost"
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    });
+    let local_http = test_http && endpoint.scheme() == "http";
+    if !loopback || !(endpoint.scheme() == "https" || local_http) {
         bail!(
-            "EXA_ENDPOINT must use HTTPS (HTTP loopback additionally requires FAULTVET_TEST_HTTP=1)"
+            "EXA_ENDPOINT must be a loopback HTTPS URL (HTTP also requires FAULTVET_TEST_HTTP=1)"
         );
     }
     if !endpoint.username().is_empty() || endpoint.password().is_some() {

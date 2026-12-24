@@ -9,7 +9,7 @@ use faultvet::dossier::{self, Dossier, EvidenceTier, SignalStrength};
 use faultvet::output::{self, estimate_tokens, Report};
 use faultvet::pipeline::{self, Request, SearchError};
 use faultvet::scrub::Scrubber;
-use faultvet::search::{exa, Lane, SearchHit, SearchProvider, SearchQuery};
+use faultvet::search::{exa, Lane, LaneResult, SearchHit, SearchProvider, SearchQuery};
 use serde_json::{json, Value};
 
 const LOG: &str = include_str!("fixtures/node_missing.txt");
@@ -202,6 +202,65 @@ async fn local_only_signatures_make_zero_calls_and_a_429_is_not_retried() {
         1,
         "the rate-limited request ran exactly once"
     );
+}
+
+#[test]
+fn python_attribute_and_key_errors_are_not_local_only_without_a_package() {
+    for stderr in [
+        "Traceback (most recent call last):\n  File \"app.py\", line 1, in <module>\n    value.split()\nAttributeError: 'NoneType' object has no attribute 'split'\n",
+        "Traceback (most recent call last):\n  File \"app.py\", line 1, in <module>\n    mapping['missing']\nKeyError: 'missing'\n",
+    ] {
+        let report = pipeline::prepare(
+            &Request { stderr: stderr.into(), ..Request::default() },
+            Scrubber::new(),
+        ).unwrap();
+        assert!(!report.short_circuited);
+        assert_eq!(report.queries.len(), 2, "{report:?}");
+    }
+}
+
+#[test]
+fn an_export_only_node_error_uses_the_ts_distiller() {
+    let signature = faultvet::distill::distill(
+        "SyntaxError: The requested module 'chalk' does not provide an export named 'default'\n",
+        Some(faultvet::distill::LangHint::Auto),
+        None,
+    );
+    assert_eq!(signature.language, faultvet::distill::Language::JsTs);
+    assert_eq!(signature.upstream_targets[0].name, "chalk");
+}
+
+#[test]
+fn a_dependency_type_error_without_a_resolved_package_is_searched() {
+    let mut signature = report(1200).signature;
+    signature.error_code = Some("TS2345".into());
+    signature.upstream_targets.clear();
+    signature.has_third_party_frame = true;
+    assert!(!faultvet::search::is_local_only(&signature));
+}
+
+#[test]
+fn release_delta_requires_the_matching_repository_not_a_substring() {
+    let mut signature = report(1200).signature;
+    let mut target = faultvet::distill::TargetLib::new("pydantic");
+    target.version = Some("1.10.0".into());
+    signature.upstream_targets = vec![target];
+    for (repo, expected) in [
+        ("pydantic", Some("1.10.0 -> 2.27.0")),
+        ("pydantic-core", None),
+    ] {
+        let result = LaneResult {
+            lane: Lane::Changes,
+            outcome: Ok(vec![hit(
+                &format!("https://github.com/samuelcolvin/{repo}/releases/tag/v2.27.0"),
+                "pydantic release notes",
+                "pydantic ERR_MODULE_NOT_FOUND release notes",
+            )]),
+        };
+        let dossier = dossier::build(&signature, vec![result], &Scrubber::new());
+        assert_eq!(dossier.evidence.len(), 1);
+        assert_eq!(dossier.evidence[0].semver_delta.as_deref(), expected);
+    }
 }
 
 #[test]

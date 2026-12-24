@@ -12,7 +12,9 @@ npm run build 2>&1 | ./target/release/faultvet diagnose --dry-run
 ./target/release/faultvet print-config --client cursor
 ```
 
-Serve MCP with plain `faultvet` or `faultvet mcp`. The tool takes exactly one of `stderr` or `stderr_file`, plus optional `cwd`, `lang_hint`, `dry_run`, `max_tokens`, and `deep`.
+Serve MCP with plain `faultvet` or `faultvet mcp`. The tool takes exactly one of `stderr` or `stderr_file`, plus optional `cwd`, `lang_hint`, `dry_run`, `max_tokens`, and `deep`. A relative `stderr_file` resolves inside `cwd`.
+
+The mode-0600 default log is `.faultvet-last.log`. A later captured failure uses a fresh `.faultvet-last-N.log`; `run` prints the actual path. No existing file is overwritten, including an explicit `--out`.
 
 Default adaptive search: one unified GitHub query, then an ecosystem query only if the first evidence is not `STRONG`. `deep: true` concurrently runs issues/changes/ecosystem (at most three calls). Local-only signatures make zero calls.
 

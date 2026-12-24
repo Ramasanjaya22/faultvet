@@ -183,11 +183,13 @@ stderr is empty. The child exit status is preserved.
 ```
 
 The output defaults to a new mode-0600 `.faultvet-last.log` (up to 256 KB). It
-never overwrites an existing file. Choose another unused path with `--out` for a
-subsequent failure. Successful children create no log.
+never overwrites an existing file. If that default path already exists, the
+next failure uses a fresh `.faultvet-last-N.log`; the diagnostic pointer prints
+the actual path. An explicit `--out` path must still be unused. Successful
+children create no log.
 
-Call `diagnose_error` with `stderr_file: ".faultvet-last.log"` and your `cwd`, or
-inspect the file with the CLI:
+Call `diagnose_error` with the `stderr_file` printed by `run` and your `cwd`
+(relative file paths resolve inside `cwd`), or inspect the file with the CLI:
 
 ```bash
 ./target/release/faultvet diagnose --stderr-file .faultvet-last.log --dry-run

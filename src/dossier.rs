@@ -771,13 +771,24 @@ fn release_delta(signature: &ErrorSignature, raw_url: &str) -> Option<String> {
     if version.contains('/') {
         return None;
     }
-    let lowered = url.path().to_lowercase();
+    // An adjacent package name (pydantic-core versus pydantic) is not proof
+    // that this monorepo's tag applies to the installed package. Only match
+    // the repository itself; no network lookup is performed to expand aliases.
+    let repo = url
+        .path_segments()?
+        .nth(1)?
+        .to_lowercase()
+        .replace('_', "-");
     let local = signature.upstream_targets.iter().find_map(|target| {
-        let name = target.registry_name().to_lowercase();
+        let normalized = target
+            .registry_name()
+            .to_ascii_lowercase()
+            .replace('_', "-");
+        let name = normalized.rsplit('/').next().unwrap_or(&normalized);
         target
             .version
             .as_deref()
-            .filter(|_| lowered.contains(&name))
+            .filter(|_| repo == name || repo.strip_suffix(".js") == Some(name))
     })?;
     parse_semver_delta(local, version)
 }

@@ -10,11 +10,18 @@ use std::{fs, path::Path};
 pub const MAX_INPUT_BYTES: usize = 256 * 1024;
 
 /// Reads `reader` to the end, keeping at most the last `cap` bytes.
-pub fn read_tail<R: Read>(mut reader: R, cap: usize) -> io::Result<String> {
+pub fn read_tail<R: Read>(reader: R, cap: usize) -> io::Result<String> {
+    read_tail_from(reader, cap, None, false)
+}
+
+fn read_tail_from<R: Read>(
+    mut reader: R,
+    cap: usize,
+    mut encoding: Option<Encoding>,
+    mut dropped: bool,
+) -> io::Result<String> {
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
-    let mut dropped = false;
-    let mut encoding = None;
     loop {
         let n = match reader.read(&mut chunk) {
             Ok(0) => break,
@@ -67,10 +74,13 @@ pub fn capture_file_tail(path: &Path) -> io::Result<String> {
         return Err(invalid("stderr_file must be a regular file"));
     }
     if metadata.len() > MAX_INPUT_BYTES as u64 {
-        file.seek(SeekFrom::End(-(MAX_INPUT_BYTES as i64)))?;
-        // The seek can begin mid-line or mid-codepoint. Reading with a cap one
-        // byte smaller forces the same partial-line discard as streamed input.
-        return read_tail(file, MAX_INPUT_BYTES - 1);
+        let mut bom = [0; 2];
+        file.read_exact(&mut bom)?;
+        // Both the BOM and UTF-16 code units start at even offsets. Reading
+        // the head and seeking from the start preserves that alignment.
+        let start = (metadata.len() - MAX_INPUT_BYTES as u64 + 1) & !1;
+        file.seek(SeekFrom::Start(start))?;
+        return read_tail_from(file, MAX_INPUT_BYTES, Some(Encoding::sniff(&bom)), true);
     }
     read_tail(file, MAX_INPUT_BYTES)
 }

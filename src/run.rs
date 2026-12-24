@@ -6,7 +6,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
 use crate::capture::MAX_INPUT_BYTES;
@@ -52,13 +52,18 @@ pub fn run(
         Ok((status, stderr, stdout)) => {
             let code = child_code(status);
             if code != 0 {
+                let out = if out == Path::new(".faultvet-last.log") {
+                    fresh_default_log(out)
+                } else {
+                    out.to_path_buf()
+                };
                 let chosen = if stderr.is_empty() { stdout } else { stderr };
                 match crate::capture::capture_tail(&chosen) {
                     text if text.is_empty() => {
                         eprintln!("faultvet: child failed without output; no log written");
                     }
                     text => {
-                        if let Err(error) = save(out, text.as_bytes()) {
+                        if let Err(error) = save(&out, text.as_bytes()) {
                             eprintln!(
                                 "faultvet: could not save log (child exit status unchanged): {error}"
                             );
@@ -127,7 +132,16 @@ fn tee<R: Read, W: Write>(input: &mut R, mut sink: W) -> Vec<u8> {
             Err(_) => break,
         }
     }
-    tail.bytes()
+    let mut bytes = tail.bytes();
+    if tail.total() > bytes.len() {
+        // Match file capture: a cut cannot preserve a secret's orphaned tail.
+        let cut = bytes
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(bytes.len(), |i| i + 1);
+        bytes.drain(..cut);
+    }
+    bytes
 }
 
 #[cfg(unix)]
@@ -142,9 +156,23 @@ fn child_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(127)
 }
 
+/// Create-new is fail closed: neither an earlier log nor another person's
+/// file is truncated. A malicious symlink can never become a log destination.
+fn fresh_default_log(path: &Path) -> PathBuf {
+    if !path.exists() {
+        return path.to_path_buf();
+    }
+    (1u64..)
+        .map(|n| path.with_file_name(format!(".faultvet-last-{n}.log")))
+        .find(|candidate| !candidate.exists())
+        .expect("a finite collection of failure logs leaves a fresh name")
+}
+
 /// Atomically creates a new mode-0600 log. Existing paths, including paths
-/// previously written by faultvet, are never truncated. `--out` selects a new
-/// path for another capture; successful children never touch disk.
+/// previously written by faultvet, are never truncated. A repeated default
+/// capture uses the fresh numbered path printed in the diagnostic pointer.
+/// Explicit `--out` collisions are still errors; successful children never
+/// touch disk.
 pub fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::fs::OpenOptions;
 

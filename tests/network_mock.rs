@@ -126,3 +126,40 @@ fn a_real_http_429_sends_one_request_with_no_automatic_retry() {
         .unwrap();
     }
 }
+
+#[test]
+fn endpoint_overrides_cannot_redirect_the_api_key_to_an_external_host() {
+    use std::io::Write as _;
+    for endpoint in [
+        "https://example.com/search",
+        "https://127.0.0.1.evil.example/search",
+        "http://localhost/search",
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_faultvet"))
+            .args(["diagnose", "--json"])
+            .env("EXA_API_KEY", "test-only-key")
+            .env("EXA_ENDPOINT", endpoint)
+            .env_remove("FAULTVET_TEST_HTTP")
+            .env("HTTPS_PROXY", "http://127.0.0.1:9")
+            .env("HTTP_PROXY", "http://127.0.0.1:9")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"Error: Cannot find package 'lodash'\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(!output.status.success(), "{endpoint}");
+        assert!(
+            stderr.contains("EXA_ENDPOINT must be a loopback HTTPS URL"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("test-only-key"), "{stderr}");
+    }
+}
