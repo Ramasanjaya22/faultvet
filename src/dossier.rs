@@ -9,7 +9,7 @@ use reqwest::Url;
 use serde::Serialize;
 
 use crate::ansi;
-use crate::distill::{truncate_chars, ErrorSignature};
+use crate::distill::{python, truncate_chars, ErrorSignature};
 use crate::scrub::Scrubber;
 use crate::search::{without_placeholders, Lane, LaneResult, SearchHit};
 
@@ -352,7 +352,7 @@ pub fn is_noise(line: &str) -> bool {
 
 /// Web text is untrusted: no escape codes, no local-looking data, no images.
 fn clean_text(text: &str, scrubber: &Scrubber, max: usize) -> String {
-    let (scrubbed, _) = scrubber.scrub(&ansi::strip(text));
+    let (scrubbed, _) = scrubber.scrub(&ansi::strip_ansi(text));
     let line = scrubbed.split_whitespace().collect::<Vec<_>>().join(" ");
     truncate_chars(&line.replace("![", "["), max)
 }
@@ -430,7 +430,9 @@ impl Terms {
         let packages: Vec<String> = signature
             .upstream_targets
             .iter()
-            .map(|t| fold(&t.name))
+            .flat_map(|t| [Some(&t.name), t.distribution.as_ref()])
+            .flatten()
+            .map(|name| fold(name))
             .collect();
         let code = signature.error_code.as_ref().and_then(|code| {
             Regex::new(&format!(r"(?i)\b{}\b", regex::escape(code)))
@@ -442,7 +444,9 @@ impl Terms {
             .as_deref()
             .map(str::to_lowercase)
             .unwrap_or_default();
-        let message = without_placeholders(&signature.core_message).to_lowercase();
+        // Every uv failure shares its verdict sentence: matching it proves nothing.
+        let message = signature.core_message.replacen(python::NO_SOLUTION, "", 1);
+        let message = without_placeholders(&message).to_lowercase();
         let mut tokens: Vec<String> = Vec::new();
         for token in TOKEN.find_iter(&message).map(|m| m.as_str()) {
             if token.len() >= 3

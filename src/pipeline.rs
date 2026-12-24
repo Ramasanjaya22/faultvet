@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::distill::{self, version, LangHint};
+use crate::distill::{self, LangHint};
 use crate::dossier::{self, Dossier};
 use crate::output::{self, Report};
 use crate::scrub::Scrubber;
@@ -49,7 +49,7 @@ pub fn prepare(request: &Request, scrubber: Scrubber) -> Result<Report, InputErr
         return Err(InputError::BudgetTooSmall);
     }
     let tail = capture::tail_str(&request.stderr, capture::MAX_INPUT_BYTES);
-    let plain = ansi::strip(tail);
+    let plain = ansi::strip_ansi(tail);
     if plain.trim().is_empty() {
         return Err(InputError::Empty);
     }
@@ -62,22 +62,11 @@ pub fn prepare(request: &Request, scrubber: Scrubber) -> Result<Report, InputErr
         scrubber = scrubber.with_cwd(cwd);
     }
     let (scrubbed, scrub_stats) = scrubber.scrub(&plain);
-    let mut signature = distill::distill(&scrubbed, request.lang);
-
-    let mut private = Vec::new();
-    if let Some(cwd) = &request.cwd {
-        let language = signature.language;
-        private = version::local_names(cwd, language);
-        for target in &signature.upstream_targets {
-            if version::is_local_package(cwd, language, &target.name) {
-                private.push(target.name.clone());
-            }
-        }
-        signature
-            .upstream_targets
-            .retain(|t| !private.iter().any(|p| p.eq_ignore_ascii_case(&t.name)));
-        version::probe(cwd, language, &mut signature.upstream_targets);
-    }
+    let mut signature = distill::distill(&scrubbed, Some(request.lang), None);
+    let private = request
+        .cwd
+        .as_deref()
+        .map_or_else(Vec::new, |cwd| distill::apply_project(&mut signature, cwd));
 
     let queries = search::plan_queries(&signature, &private, &scrubber);
     Ok(Report {

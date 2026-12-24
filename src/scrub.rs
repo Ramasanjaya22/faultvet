@@ -34,6 +34,11 @@ pub struct ScrubStats {
 }
 
 impl ScrubStats {
+    /// Every replacement of any kind.
+    pub fn total(&self) -> usize {
+        self.local_paths + self.secrets_and_addresses() + self.uuids + self.timestamps + self.pids
+    }
+
     /// Everything that is neither a path nor a run identifier.
     pub fn secrets_and_addresses(&self) -> usize {
         self.secrets
@@ -202,6 +207,15 @@ impl Scrubber {
         }
         text
     }
+}
+
+/// Scrubs with everything known about this machine and the current directory.
+pub fn scrub(input: &str) -> (String, ScrubStats) {
+    let mut scrubber = Scrubber::from_env();
+    if let Ok(current) = std::env::current_dir() {
+        scrubber = scrubber.with_cwd(&current);
+    }
+    scrubber.scrub(input)
 }
 
 fn is_generic(name: &str) -> bool {

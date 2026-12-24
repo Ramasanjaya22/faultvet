@@ -4,7 +4,7 @@ use faultvet::scrub::{ScrubStats, Scrubber};
 use faultvet::{ansi, capture, pipeline};
 
 fn scrub(input: &str) -> (String, ScrubStats) {
-    Scrubber::new().scrub(&ansi::strip(input))
+    Scrubber::new().scrub(&ansi::strip_ansi(input))
 }
 
 /// Every `input` must lose every one of its `leaks`.
@@ -25,13 +25,16 @@ fn assert_no_leak(cases: &[(&str, &[&str])]) {
 fn strips_color_cursor_and_hyperlink_sequences() {
     let input = "\x1b[1;38;5;196merror\x1b[0m \x1b]8;;file:///x\x07link\x1b]8;;\x1b\\ \
                  \x1b[?25l\x1b[2K\x1b[1Gdone\x1b(B\x07";
-    assert_eq!(ansi::strip(input), "error link done");
+    assert_eq!(ansi::strip_ansi(input), "error link done");
 }
 
 #[test]
 fn normalizes_line_endings_and_progress_overwrites() {
-    assert_eq!(ansi::strip("a\r\nb\r\n"), "a\nb\n");
-    assert_eq!(ansi::strip("10%\r50%\r100% built\nok\r"), "100% built\nok");
+    assert_eq!(ansi::strip_ansi("a\r\nb\r\n"), "a\nb\n");
+    assert_eq!(
+        ansi::strip_ansi("10%\r50%\r100% built\nok\r"),
+        "100% built\nok"
+    );
 }
 
 #[test]
@@ -41,7 +44,7 @@ fn every_fixture_comes_out_without_escapes() {
     for entry in std::fs::read_dir(dir).unwrap() {
         let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
         colored += usize::from(text.contains('\x1b'));
-        let plain = ansi::strip(&text);
+        let plain = ansi::strip_ansi(&text);
         assert!(!plain.contains('\x1b'));
         assert!(plain
             .chars()
@@ -402,7 +405,7 @@ fn utf16_input_from_powershell_is_decoded() {
     let mut bytes = vec![0xFF, 0xFE];
     bytes.extend("Error: boom\r\n".encode_utf16().flat_map(u16::to_le_bytes));
     let text = capture::read_tail(bytes.as_slice(), capture::MAX_INPUT_BYTES).unwrap();
-    assert_eq!(ansi::strip(&text), "Error: boom\n");
+    assert_eq!(ansi::strip_ansi(&text), "Error: boom\n");
 }
 
 /// The queries are the only text that leaves the machine.

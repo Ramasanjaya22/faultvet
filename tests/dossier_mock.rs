@@ -540,3 +540,20 @@ fn exa_response_tolerates_missing_and_null_fields() {
     assert!(exa::parse_response("{}").unwrap().is_empty());
     assert!(exa::parse_response("<html>").is_err());
 }
+
+#[tokio::test]
+async fn the_uv_verdict_sentence_is_not_evidence() {
+    let request = Request {
+        stderr: "  × No solution found when resolving dependencies:\n  ╰─▶ Because flask==3.0.0 depends on click>=8.1 and you require click<8, your requirements are unsatisfiable.\n".into(),
+        ..Request::default()
+    };
+    let report = pipeline::prepare(&request, Scrubber::new()).unwrap();
+    let other_conflict = hit(
+        "https://github.com/astral-sh/uv/issues/1",
+        "No solution found when resolving dependencies",
+        "Resolving flask with numpy finds no solution.",
+    );
+    let mock = Mock::hits(vec![other_conflict], vec![], vec![]);
+    let dossier = pipeline::investigate(&report, &mock, LONG).await.unwrap();
+    assert_eq!(dossier.signal_strength, SignalStrength::Weak, "{dossier:?}");
+}

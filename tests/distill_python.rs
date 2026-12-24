@@ -11,8 +11,8 @@ macro_rules! fixture {
 }
 
 fn signature(raw: &str) -> ErrorSignature {
-    let (scrubbed, _) = Scrubber::new().scrub(&ansi::strip(raw));
-    distill(&scrubbed, LangHint::Auto)
+    let (scrubbed, _) = Scrubber::new().scrub(&ansi::strip_ansi(raw));
+    distill(&scrubbed, Some(LangHint::Auto), None)
 }
 
 fn packages(signature: &ErrorSignature) -> Vec<&str> {
@@ -147,10 +147,42 @@ fn windows_traceback() {
 #[test]
 fn a_hint_overrides_detection() {
     let (log, _) = Scrubber::new().scrub("KeyError: 'id'");
-    assert_eq!(distill(&log, LangHint::Python).language, Language::Python);
-    assert_eq!(distill(&log, LangHint::Ts).language, Language::JsTs);
     assert_eq!(
-        distill("segfault", LangHint::Auto).language,
+        distill(&log, Some(LangHint::Python), None).language,
+        Language::Python
+    );
+    assert_eq!(
+        distill(&log, Some(LangHint::Ts), None).language,
+        Language::JsTs
+    );
+    assert_eq!(
+        distill("segfault", Some(LangHint::Auto), None).language,
         Language::Unknown
     );
+}
+
+#[test]
+fn an_import_name_is_kept_and_its_distribution_recorded() {
+    let s = signature("Traceback (most recent call last):\n  File \"a.py\", line 1, in <module>\nModuleNotFoundError: No module named 'yaml'\n");
+    let target = &s.upstream_targets[0];
+    assert_eq!(target.name, "yaml");
+    assert_eq!(target.registry_name(), "PyYAML");
+    assert_eq!(target.label(), "PyYAML");
+}
+
+#[test]
+fn uv_verdict_survives_and_its_scope_clause_does_not() {
+    let s = signature("  × No solution found when resolving dependencies for split (python_full_version == '3.13.*'):\n  ╰─▶ Because flask==3.0.0 depends on click>=8.1 and you require click<8, we can conclude that your requirements are unsatisfiable.\n");
+    assert!(
+        s.core_message
+            .starts_with("No solution found when resolving dependencies: Because flask"),
+        "{s:?}"
+    );
+}
+
+#[test]
+fn the_headline_bound_holds_in_bytes() {
+    let s = signature(&format!("ValueError: {}\n", "é".repeat(300)));
+    assert!(s.core_message.len() <= 180, "{s:?}");
+    assert!(s.core_message.ends_with('…'), "{s:?}");
 }

@@ -61,6 +61,8 @@ impl Lane {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SearchQuery {
     pub lane: Lane,
+    /// [`Lane::label`].
+    pub name: String,
     pub query: String,
     pub include_domains: Vec<String>,
     pub num_results: usize,
@@ -119,7 +121,7 @@ pub fn plan_queries(
     };
 
     let primary = signature.upstream_targets.first();
-    let package = primary.map_or("", |t| t.name.as_str());
+    let package = primary.map_or("", |t| t.registry_name());
     let version = primary
         .filter(|t| t.version_source == Some(VersionSource::Installed))
         .and_then(|t| t.version.as_deref())
@@ -143,6 +145,7 @@ pub fn plan_queries(
     };
     let query = |lane, text: String, domains: &[&str]| SearchQuery {
         lane,
+        name: lane.label().to_string(),
         query: truncate_chars(&text, MAX_QUERY_CHARS),
         include_domains: domains.iter().map(|d| d.to_string()).collect(),
         num_results: RESULTS_PER_LANE,
@@ -162,6 +165,12 @@ pub fn plan_queries(
         ),
         query(Lane::Ecosystem, base.clone(), domains),
     ]
+}
+
+/// The three queries for a signature, when there is no project directory whose
+/// names need removing. [`plan_queries`] is the full form.
+pub fn build_lane_queries(signature: &ErrorSignature) -> Vec<SearchQuery> {
+    plan_queries(signature, &[], &Scrubber::from_env())
 }
 
 /// Joins the non-empty parts.

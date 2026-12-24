@@ -45,6 +45,11 @@ pub fn read_tail<R: Read>(mut reader: R, cap: usize) -> io::Result<String> {
     })
 }
 
+/// [`read_tail`] over bytes already in memory, at [`MAX_INPUT_BYTES`].
+pub fn capture_tail(input: &[u8]) -> String {
+    read_tail(input, MAX_INPUT_BYTES).expect("reading from a slice cannot fail")
+}
+
 /// The same bound for input that already arrived as a string (MCP).
 pub fn tail_str(input: &str, cap: usize) -> &str {
     if input.len() <= cap {

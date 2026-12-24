@@ -3,6 +3,7 @@
 //! Distillers only ever receive scrubbed text, so everything they extract is
 //! safe to put in a query.
 
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -12,8 +13,8 @@ pub mod python;
 pub mod ts;
 pub mod version;
 
-/// Longest error headline kept.
-pub const MAX_MESSAGE_CHARS: usize = 180;
+/// Longest error headline kept, in bytes (so never more characters either).
+pub const MAX_MESSAGE_BYTES: usize = 180;
 pub const MAX_SYMBOLS: usize = 3;
 pub const MAX_TARGETS: usize = 2;
 
@@ -44,7 +45,11 @@ pub enum VersionSource {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TargetLib {
+    /// As the log names it: `cv2`.
     pub name: String,
+    /// What installs it, when that is a different word: `opencv-python`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub distribution: Option<String>,
     pub version: Option<String>,
     pub version_source: Option<VersionSource>,
 }
@@ -53,17 +58,24 @@ impl TargetLib {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
+            distribution: None,
             version: None,
             version_source: None,
         }
     }
 
+    /// The name package indexes, manifests and releases know it by.
+    pub fn registry_name(&self) -> &str {
+        self.distribution.as_deref().unwrap_or(&self.name)
+    }
+
     /// `name@1.2.3` when installed, `name ^1 (declared)` from a manifest.
     pub fn label(&self) -> String {
+        let name = self.registry_name();
         match (&self.version, self.version_source) {
-            (Some(v), Some(VersionSource::Declared)) => format!("{} {v} (declared)", self.name),
-            (Some(v), _) => format!("{}@{v}", self.name),
-            (None, _) => self.name.clone(),
+            (Some(v), Some(VersionSource::Declared)) => format!("{name} {v} (declared)"),
+            (Some(v), _) => format!("{name}@{v}"),
+            (None, _) => name.to_string(),
         }
     }
 }
@@ -106,6 +118,8 @@ pub struct Distilled {
     pub root_cause: Option<String>,
     pub symbols: Vec<String>,
     pub packages: Vec<String>,
+    /// `packages` were read as Python import names, not distribution names.
+    pub import_names: bool,
     pub runtime: Option<String>,
 }
 
@@ -150,6 +164,11 @@ pub fn detect(log: &str) -> Language {
                 r"\[vite\]|\bvite v\d|Rollup|\besbuild\b|\[ERROR\]|webpack|Next\.js|next build|Turbopack|Failed to compile",
                 6,
             ),
+            // Vite and Rollup failures whose frames were cut off.
+            (
+                r"(?m)^error during build:|Build failed in \d|\[(?:vite|rollup|commonjs)[\w:-]*\]",
+                6,
+            ),
             (r"Module not found|Cannot find (?:module|package)", 4),
             (r"\.(?:tsx?|jsx?|mjs|cjs)\b", 2),
         ])
@@ -178,7 +197,37 @@ fn weighted(patterns: &[(&str, u32)]) -> Vec<(Regex, u32)> {
 }
 
 /// Distills `log`, which must already be ANSI-free and scrubbed.
-pub fn distill(log: &str, hint: LangHint) -> ErrorSignature {
+///
+/// `cwd` is only read locally: see [`apply_project`].
+pub fn distill(log: &str, hint: Option<LangHint>, cwd: Option<&Path>) -> ErrorSignature {
+    let mut signature = extract(log, hint.unwrap_or_default());
+    if let Some(cwd) = cwd {
+        apply_project(&mut signature, cwd);
+    }
+    signature
+}
+
+/// Drops targets that belong to the project at `cwd` and probes the versions of
+/// the rest. Returns the project's own names, which must not reach a query.
+pub fn apply_project(signature: &mut ErrorSignature, cwd: &Path) -> Vec<String> {
+    let language = signature.language;
+    let mut private = version::local_names(cwd, language);
+    for target in &signature.upstream_targets {
+        if version::is_local_package(cwd, language, target.registry_name()) {
+            private.push(target.name.clone());
+        }
+    }
+    signature.upstream_targets.retain(|t| {
+        !private
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(&t.name) || p.eq_ignore_ascii_case(t.registry_name()))
+    });
+    version::probe(cwd, language, &mut signature.upstream_targets);
+    private
+}
+
+/// The signature from the log alone.
+fn extract(log: &str, hint: LangHint) -> ErrorSignature {
     let language = match hint {
         LangHint::Auto => detect(log),
         LangHint::Ts => Language::JsTs,
@@ -198,8 +247,15 @@ pub fn distill(log: &str, hint: LangHint) -> ErrorSignature {
     }
     let mut targets: Vec<TargetLib> = Vec::new();
     for name in found.packages {
-        if targets.len() < MAX_TARGETS && !targets.iter().any(|t| t.name == name) {
-            targets.push(TargetLib::new(name));
+        let mut target = TargetLib::new(name);
+        if found.import_names {
+            target.distribution = python::distribution_of(&target.name).map(str::to_string);
+        }
+        let known = targets
+            .iter()
+            .any(|t| t.registry_name() == target.registry_name());
+        if targets.len() < MAX_TARGETS && !known {
+            targets.push(target);
         }
     }
     let message = headline(&found.message);
@@ -235,7 +291,7 @@ fn generic(log: &str) -> Distilled {
     }
 }
 
-/// One line, without location noise, at most [`MAX_MESSAGE_CHARS`] long.
+/// One line, without location noise, at most [`MAX_MESSAGE_BYTES`] long.
 pub fn headline(message: &str) -> String {
     // `imported from <LOCAL_PATH>` and friends say nothing once scrubbed.
     static TRAILING_PATH: LazyLock<Regex> = LazyLock::new(|| {
@@ -246,10 +302,23 @@ pub fn headline(message: &str) -> String {
     });
     let joined = message.split_whitespace().collect::<Vec<_>>().join(" ");
     let cleaned = TRAILING_PATH.replace_all(&joined, "");
-    truncate_chars(
+    truncate_bytes(
         cleaned.trim().trim_end_matches([':', ';', ',']),
-        MAX_MESSAGE_CHARS,
+        MAX_MESSAGE_BYTES,
     )
+}
+
+/// Like [`truncate_chars`], with `max` counting UTF-8 bytes.
+fn truncate_bytes(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mark = '…';
+    let mut end = max.saturating_sub(mark.len_utf8());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{mark}", &text[..end])
 }
 
 /// Cuts on a character boundary and marks the cut, staying within `max`.

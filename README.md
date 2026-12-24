@@ -70,8 +70,9 @@ log itself and `cwd` are never sent.
 
 Before anything is built from the log, faultvet removes ANSI codes and replaces:
 
-- local paths, user names and host names (the part of a path after
-  `node_modules/` or `site-packages/` is kept);
+- local paths, user names and host names (kept: the part of a path after
+  `node_modules/` or `site-packages/`, and the file name of a platform build such
+  as `../pkg.linux-x64-gnu.node` when the dependency `pkg` failed to require it);
 - private IP addresses and internal host names;
 - memory addresses, UUIDs, timestamps and process IDs;
 - tokens, keys, passwords, credentials in URLs, JWTs and email addresses.

@@ -23,21 +23,56 @@ enum Start {
     Url(usize),
 }
 
+/// The file name of a platform build such as `../pkg.linux-x64-gnu.node`, when
+/// it is named after the dependency that asked for it (`pkg`, `@pkg/core` or
+/// `@scope/pkg` as `scope-pkg`). That name is already kept as part of the
+/// `node_modules/` path, so nothing new is shown. The directories still go.
+fn dependency_binary<'a>(path: &'a str, requirer: &str) -> Option<&'a str> {
+    static BINARY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^\.\.?[/\\](?:.*[/\\])?",
+            r"(([\w\-.]+?)[.\-](?:darwin|linux|win32|freebsd|android)-[a-z0-9_\-]+\.node)$",
+        ))
+        .expect("native binary regex")
+    });
+    let captures = BINARY.captures(path)?;
+    let stem = captures.get(2)?.as_str();
+    let (scope, name) = match requirer.strip_prefix('@') {
+        Some(scoped) => scoped.split_once(['/', '\\'])?,
+        None => ("", requirer),
+    };
+    let named_after = stem == name || stem == scope || stem == format!("{scope}-{name}");
+    named_after.then(|| captures.get(1).map(|file| file.as_str()))?
+}
+
+/// The package of the first file in a Node require stack, if it is a dependency.
+fn requiring_package(text: &str) -> Option<&str> {
+    static REQUIRER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"Require stack:[ \t]*\n[ \t]*- [^\n]*node_modules[/\\]",
+            r"((?:@[\w\-.]+[/\\])?[\w\-.]+)",
+        ))
+        .expect("require regex")
+    });
+    Some(REQUIRER.captures(text)?.get(1)?.as_str())
+}
+
 pub(super) fn scrub_paths(text: &str, stats: &mut ScrubStats) -> String {
+    let requirer = requiring_package(text);
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let (body, newline) = match line.strip_suffix('\n') {
             Some(body) => (body, "\n"),
             None => (line, ""),
         };
-        let scanned = scan_line(body, stats);
+        let scanned = scan_line(body, requirer, stats);
         out.push_str(&relative_tokens(&scanned, stats));
         out.push_str(newline);
     }
     out
 }
 
-fn scan_line(line: &str, stats: &mut ScrubStats) -> String {
+fn scan_line(line: &str, requirer: Option<&str>, stats: &mut ScrubStats) -> String {
     let mut out = String::with_capacity(line.len());
     let mut copied = 0;
     let mut i = 0;
@@ -47,7 +82,11 @@ fn scan_line(line: &str, stats: &mut ScrubStats) -> String {
             Some(Start::Path(prefix)) => {
                 let end = path_end(line, i, prefix);
                 out.push_str(&line[copied..i]);
-                out.push_str(&replacement(&line[i..end]));
+                let path = &line[i..end];
+                match requirer.and_then(|package| dependency_binary(path, package)) {
+                    Some(name) => out.push_str(name),
+                    None => out.push_str(&replacement(path)),
+                }
                 stats.local_paths += 1;
                 copied = end;
                 i = end;

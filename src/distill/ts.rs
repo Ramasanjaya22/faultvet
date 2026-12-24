@@ -110,6 +110,7 @@ impl LogDistiller for TsDistiller {
                 add(&mut packages, Some(name));
             }
         }
+        add(&mut packages, raising_plugin(log, &headline.message));
         if packages.is_empty() {
             add(&mut packages, framework(log, &message));
         }
@@ -124,6 +125,7 @@ impl LogDistiller for TsDistiller {
             root_cause: None,
             symbols,
             packages,
+            import_names: false,
             runtime: runtime(log),
         }
     }
@@ -165,7 +167,7 @@ fn typescript(log: &str) -> Option<Headline> {
 /// Unresolved imports and missing exports, as each bundler words them.
 fn bundler(log: &str) -> Option<Headline> {
     let unresolved = regex!(concat!(
-        r#"(?m)(?:Rollup failed to resolve import|Failed to resolve import|Could not resolve|Can't resolve)"#,
+        r#"(?m)(?:Rollup failed to resolve import|Failed to resolve import|Failed to resolve entry for package|Could not resolve|Can't resolve)"#,
         r#"[ \t]+["']([^"'\n]+)["'][^\n]*"#,
     ));
     let missing_export = regex!(concat!(
@@ -269,7 +271,10 @@ fn typed(log: &str) -> Option<Headline> {
 
 /// `error: message` (Bun), `✘ [ERROR] message` (esbuild), `ERROR in …` (webpack).
 fn prefixed(log: &str) -> Option<Headline> {
-    let caps = regex!(r"(?m)^[ \t]*(?:✘ \[ERROR\]|\[ERROR\]|error:|⨯)[ \t]+(.+)$").captures(log);
+    // Vite and Rollup print the error itself right under their banner.
+    let caps = regex!(r"(?m)^[ \t]*(?:✘ \[ERROR\]|\[ERROR\]|error:|⨯)[ \t]+(.+)$")
+        .captures(log)
+        .or_else(|| regex!(r"(?m)^error during build:[ \t]*\n[ \t]*(\S.*)$").captures(log));
     let message = match caps {
         Some(c) => c[1].to_string(),
         None => {
@@ -300,6 +305,7 @@ fn fallback_line(log: &str) -> String {
                 && !lower.starts_with("at ")
                 && lower.trim_end_matches([':', '.']) != "failed to compile"
                 && lower != "error during build:"
+                && !lower.contains("build failed in ")
         })
         .or_else(|| lines().next_back())
         .unwrap_or("")
@@ -330,6 +336,8 @@ pub fn package_of(specifier: &str) -> Option<String> {
     if specifier.starts_with(['.', '/', '\\', '<', '~', '#', '$'])
         || specifier.starts_with("@/")
         || specifier.contains(':')
+        // A compiled addon is a file, not a package.
+        || specifier.ends_with(".node")
     {
         return None;
     }
@@ -362,6 +370,14 @@ fn add(list: &mut Vec<String>, name: Option<String>) {
             list.push(name);
         }
     }
+}
+
+/// The bundler whose own plugin raised the headline, as in `[vite:resolve] …`.
+/// It is named in the error, so it takes a free slot after the other packages.
+fn raising_plugin(log: &str, headline: &str) -> Option<String> {
+    let at = log.find(headline).filter(|_| !headline.is_empty())?;
+    let tag = regex!(r"\[(?:plugin[: ])?(vite|rollup|webpack|esbuild|rolldown):[\w\-]+\]");
+    Some(tag.captures(line_around(log, at))?[1].to_string())
 }
 
 /// The framework itself, when the failure names no package.

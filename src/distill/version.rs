@@ -62,9 +62,9 @@ fn probe_python(cwd: &Path, targets: &mut [TargetLib]) {
     let mut requirements: Option<Vec<(String, String)>> = None;
     for target in targets
         .iter_mut()
-        .filter(|t| python::is_distribution_name(&t.name))
+        .filter(|t| python::is_distribution_name(t.registry_name()))
     {
-        let wanted = normalize(&target.name);
+        let wanted = normalize(target.registry_name());
         if let Some(version) = site_packages
             .iter()
             .find_map(|dir| installed_version(dir, &wanted))
@@ -239,7 +239,7 @@ fn pyproject(cwd: &Path) -> Option<toml::Table> {
 }
 
 /// PEP 503 name normalisation.
-fn normalize(name: &str) -> String {
+pub(super) fn normalize(name: &str) -> String {
     name.to_ascii_lowercase()
         .split(['-', '_', '.'])
         .filter(|part| !part.is_empty())

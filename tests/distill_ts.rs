@@ -12,8 +12,8 @@ macro_rules! fixture {
 }
 
 fn signature(raw: &str) -> ErrorSignature {
-    let (scrubbed, _) = Scrubber::new().scrub(&ansi::strip(raw));
-    distill(&scrubbed, LangHint::Auto)
+    let (scrubbed, _) = Scrubber::new().scrub(&ansi::strip_ansi(raw));
+    distill(&scrubbed, Some(LangHint::Auto), None)
 }
 
 fn packages(signature: &ErrorSignature) -> Vec<&str> {
@@ -228,4 +228,74 @@ fn every_fixture_yields_three_clean_queries() {
             }
         }
     }
+}
+
+fn native_crash(binary: &str, requirer: &str) -> ErrorSignature {
+    signature(&format!(
+        "Error: Cannot find module '{binary}'\nRequire stack:\n- {requirer}\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15)\n"
+    ))
+}
+
+#[test]
+fn a_dependencys_native_binary_keeps_its_file_name() {
+    for (binary, requirer) in [
+        (
+            "../swc.linux-x64-gnu.node",
+            "/home/jdoe/acme/node_modules/@swc/core/binding.js",
+        ),
+        (
+            r"..\..\pkg-win32-x64-msvc.node",
+            r"C:\Users\jdoe\acme\node_modules\pkg\lib\index.js",
+        ),
+    ] {
+        let s = native_crash(binary, requirer);
+        let name = binary.rsplit(['/', '\\']).next().unwrap();
+        assert!(s.core_message.contains(name), "{s:?}");
+        assert!(!s.core_message.contains(".."), "{s:?}");
+        assert!(!packages(&s).contains(&name), "{s:?}");
+    }
+}
+
+#[test]
+fn other_native_files_stay_local_paths() {
+    for (binary, requirer) in [
+        // A dependency asked, but the file is named after something else.
+        (
+            "../secretcodec.linux-x64-gnu.node",
+            "/home/jdoe/acme/node_modules/bindings/bindings.js",
+        ),
+        // The project asked for it, so the name is the project's.
+        (
+            "../secretcodec.linux-x64-gnu.node",
+            "/home/jdoe/acme/src/load.js",
+        ),
+        // Not a platform build of anything.
+        (
+            "../build/Release/secretcodec.node",
+            "/home/jdoe/acme/node_modules/bindings/bindings.js",
+        ),
+    ] {
+        let s = native_crash(binary, requirer);
+        assert!(!format!("{s:?}").contains("secretcodec"), "{s:?}");
+    }
+}
+
+#[test]
+fn vite_entry_resolution_names_the_package_and_the_plugin() {
+    let s = signature(concat!(
+        "✗ Build failed in 9ms\nerror during build:\n",
+        "[commonjs--resolver] Failed to resolve entry for package \"left-pad\". Check its exports.\n",
+    ));
+    assert!(
+        s.core_message.starts_with("Failed to resolve entry"),
+        "{s:?}"
+    );
+    assert_eq!(packages(&s), ["left-pad"], "{s:?}");
+
+    let s = signature(concat!(
+        "✗ Build failed in 9ms\nerror during build:\n",
+        "[vite:css] Unknown word in stylesheet\n",
+    ));
+    assert!(s.core_message.contains("Unknown word"), "{s:?}");
+    assert_eq!(packages(&s), ["vite"], "{s:?}");
 }

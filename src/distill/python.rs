@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::version::normalize;
 use super::{Distilled, Language, LogDistiller};
 
 pub struct PythonDistiller;
@@ -25,6 +26,10 @@ const CHAIN_MARKERS: &[&str] = &[
     "The above exception was the direct cause of the following exception",
     "During handling of the above exception, another exception occurred",
 ];
+
+/// uv's verdict. It heads every resolver failure, so it says nothing about
+/// which one this is.
+pub const NO_SOLUTION: &str = "No solution found when resolving dependencies";
 
 /// Import names that differ from the distribution on PyPI.
 const DISTRIBUTIONS: &[(&str, &str)] = &[
@@ -115,9 +120,18 @@ impl LogDistiller for PythonDistiller {
             root_cause: root.map(Exception::headline),
             symbols,
             packages,
+            import_names: true,
             runtime: Some("python".into()),
         }
     }
+}
+
+/// The PyPI name of an import whose distribution is a different word.
+pub fn distribution_of(module: &str) -> Option<&'static str> {
+    DISTRIBUTIONS
+        .iter()
+        .find(|(import, dist)| *import == module && normalize(import) != normalize(dist))
+        .map(|(_, dist)| *dist)
 }
 
 /// Every exception in the log, in the order Python printed them.
@@ -274,9 +288,10 @@ fn add(packages: &mut Vec<String>, module: &str) {
     if STDLIB.contains(&module) {
         return;
     }
+    // `pydantic_core` and `pydantic-core` are one name: use the published one.
     let name = DISTRIBUTIONS
         .iter()
-        .find(|(import, _)| *import == module)
+        .find(|(import, dist)| *import == module && normalize(import) == normalize(dist))
         .map_or(module, |(_, dist)| dist);
     if is_distribution_name(name) && !packages.iter().any(|p| p == name) {
         packages.push(name.to_string());
@@ -313,9 +328,14 @@ fn last_error_line(lines: &[&str]) -> String {
 
 /// pip and uv failures have no traceback; the sentence is the evidence.
 fn resolver(log: &str) -> Option<Distilled> {
-    let (code, message, cause) = if log.contains("No solution found when resolving dependencies") {
-        let (_, after) = log.split_once("No solution found when resolving dependencies")?;
+    let (code, message, cause) = if log.contains(NO_SOLUTION) {
+        let (_, after) = log.split_once(NO_SOLUTION)?;
         // uv wraps one argument over several lines behind a box drawing gutter.
+        // `for split (python_full_version == '3.13.*'):` only says where.
+        let after = match after.split_once('\n') {
+            Some((scope, rest)) if scope.starts_with(" for ") && scope.ends_with(':') => rest,
+            _ => after,
+        };
         let prose = after
             .lines()
             .map(|l| l.trim_start_matches(|c: char| c.is_whitespace() || "│╰╭├─▶×:".contains(c)))
@@ -327,7 +347,8 @@ fn resolver(log: &str) -> Option<Distilled> {
             .split_once(". ")
             .map_or(prose.as_str(), |(first, _)| first)
             .trim_end_matches('.');
-        ("NoSolutionFound", first.to_string(), None)
+        let message = format!("{NO_SOLUTION}: {first}");
+        ("NoSolutionFound", message, None)
     } else if let Some(c) = regex!(r"(?m)^ERROR: (Cannot install .+?)\.?$").captures(log) {
         let cause = regex!(r"(?m)^[ \t]+([A-Za-z0-9._\-]+ \S+ depends on .+)$")
             .captures(log)
@@ -376,6 +397,7 @@ fn resolver(log: &str) -> Option<Distilled> {
         root_cause: cause,
         symbols: Vec::new(),
         packages,
+        import_names: false,
         runtime: Some("python".into()),
     })
 }

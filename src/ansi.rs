@@ -20,7 +20,7 @@ static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Removes escape sequences, `\r` overwrites and stray control characters.
-pub fn strip(input: &str) -> String {
+pub fn strip_ansi(input: &str) -> String {
     let no_escapes = ESCAPES.replace_all(input, "");
     let unix = no_escapes.replace("\r\n", "\n");
     let mut out = String::with_capacity(unix.len());
