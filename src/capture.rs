@@ -80,13 +80,13 @@ impl Encoding {
     }
 
     fn decode(self, bytes: &[u8]) -> String {
-        let unit = |pair: &[u8]| match self {
-            Self::Utf16Be => u16::from_be_bytes([pair[0], pair[1]]),
-            _ => u16::from_le_bytes([pair[0], pair[1]]),
+        let unit = |pair: &[u8; 2]| match self {
+            Self::Utf16Be => u16::from_be_bytes(*pair),
+            _ => u16::from_le_bytes(*pair),
         };
         match self {
             Self::Utf8 => String::from_utf8_lossy(bytes).into_owned(),
-            _ => char::decode_utf16(bytes.chunks_exact(2).map(unit))
+            _ => char::decode_utf16(bytes.as_chunks::<2>().0.iter().map(unit))
                 .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
                 .collect(),
         }

@@ -4,9 +4,9 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::Parser;
 
-use faultvet::capture;
 use faultvet::cli::{Cli, Command, DiagnoseArgs};
 use faultvet::pipeline::{self, Request};
+use faultvet::{capture, mcp};
 
 fn main() -> ExitCode {
     match run(Cli::parse()) {
@@ -22,8 +22,45 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Command::Diagnose(args)) => diagnose(args),
-        _ => anyhow::bail!("not implemented yet"),
+        Some(Command::PrintSkill) => print_exact(SKILL),
+        Some(Command::PrintConfig) => print_config(),
+        Some(Command::Mcp) | None => serve(),
     }
+}
+
+/// Bundled into the binary so `print-skill` needs no files.
+const SKILL: &str = include_str!("../skills/faultvet/SKILL.md");
+
+fn serve() -> Result<()> {
+    if io::stdin().is_terminal() {
+        let _ = writeln!(
+            io::stderr(),
+            "faultvet: serving MCP on stdio; see `faultvet --help` for other modes"
+        );
+    }
+    let runtime = runtime()?;
+    let served = runtime.block_on(mcp::serve());
+    // A blocked stdin read must not keep the process alive after an error.
+    runtime.shutdown_background();
+    served
+}
+
+/// Prints a config snippet. It never writes a file and never reads a real key.
+fn print_config() -> Result<()> {
+    let exe = std::env::current_exe().context("locating this executable")?;
+    let exe = exe
+        .to_str()
+        .context("the path of this executable is not valid UTF-8")?;
+    let config = serde_json::json!({
+        "mcpServers": {
+            "faultvet": {
+                "command": exe,
+                "args": ["mcp"],
+                "env": { "EXA_API_KEY": "<your-exa-api-key>" }
+            }
+        }
+    });
+    emit(&serde_json::to_string_pretty(&config).context("encoding the config")?)
 }
 
 fn diagnose(args: DiagnoseArgs) -> Result<()> {
@@ -49,10 +86,14 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
         .context("starting the async runtime")
 }
 
-/// A reader that went away is not an error.
 fn emit(text: &str) -> Result<()> {
+    print_exact(&format!("{}\n", text.trim_end()))
+}
+
+/// A reader that went away is not an error.
+fn print_exact(text: &str) -> Result<()> {
     let mut out = io::stdout().lock();
-    match writeln!(out, "{}", text.trim_end()).and_then(|()| out.flush()) {
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
         Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e).context("writing stdout"),
         _ => Ok(()),
     }

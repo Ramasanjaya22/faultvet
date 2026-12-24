@@ -8,6 +8,7 @@ pub mod capture;
 pub mod cli;
 pub mod distill;
 pub mod dossier;
+pub mod mcp;
 pub mod output;
 pub mod pipeline;
 pub mod scrub;

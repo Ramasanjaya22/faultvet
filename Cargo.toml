@@ -2,7 +2,7 @@
 name = "faultvet"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.88"
 description = "Stateless, privacy-safe crash and build-error debugger: a single-tool MCP server."
 license = "MIT"
 readme = "README.md"

@@ -1,0 +1,235 @@
+//! The built binary over pipes: MCP framing and the CLI. No network: the key is
+//! removed, and any proxy points at a closed port.
+
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
+
+use serde_json::{json, Value};
+
+const LOG: &str = include_str!("fixtures/node_missing.txt");
+
+fn run(args: &[&str], stdin: &[u8]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_faultvet"));
+    command
+        .args(args)
+        .env_remove("EXA_API_KEY")
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .env("HTTP_PROXY", "http://127.0.0.1:9")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    let input = stdin.to_vec();
+    let writer = std::thread::spawn(move || {
+        // The child may exit without reading, as `print-skill` does.
+        let _ = pipe.write_all(&input);
+    });
+    let output = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    output
+}
+
+/// Sends the frames to the default mode and returns the parsed replies. Fails
+/// if stdout holds anything but one JSON-RPC 2.0 object per line.
+fn session(frames: &[String]) -> Vec<Value> {
+    let mut input = frames.join("\n");
+    input.push('\n');
+    let output = run(&[], input.as_bytes());
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.is_empty() || stdout.ends_with('\n'));
+    stdout
+        .lines()
+        .map(|line| {
+            let reply: Value = serde_json::from_str(line)
+                .unwrap_or_else(|e| panic!("not a JSON frame ({e}): {line:?}"));
+            assert_eq!(reply["jsonrpc"], "2.0");
+            assert!(reply.get("result").is_some() ^ reply.get("error").is_some());
+            reply
+        })
+        .collect()
+}
+
+fn request(id: u32, method: &str, params: Value) -> String {
+    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string()
+}
+
+fn call(id: u32, arguments: Value) -> String {
+    request(
+        id,
+        "tools/call",
+        json!({ "name": "diagnose_error", "arguments": arguments }),
+    )
+}
+
+/// Replies to tool calls may come back in any order.
+fn reply(replies: &[Value], id: u32) -> &Value {
+    replies
+        .iter()
+        .find(|r| r["id"] == id)
+        .unwrap_or_else(|| panic!("no reply {id} in {replies:?}"))
+}
+
+fn text(reply: &Value) -> &str {
+    reply["result"]["content"][0]["text"].as_str().unwrap()
+}
+
+#[test]
+fn handshake_and_the_single_tool() {
+    let replies = session(&[
+        request(
+            1,
+            "initialize",
+            json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } }),
+        ),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string(),
+        request(2, "tools/list", json!({})),
+        request(3, "ping", json!({})),
+    ]);
+    assert_eq!(replies.len(), 3, "a notification is not answered");
+    let init = &reply(&replies, 1)["result"];
+    assert_eq!(init["protocolVersion"], "2025-06-18");
+    assert_eq!(init["serverInfo"]["name"], "faultvet");
+    assert!(init["capabilities"]["tools"].is_object());
+
+    let tools = reply(&replies, 2)["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["name"], "diagnose_error");
+    let schema = &tools[0]["inputSchema"];
+    assert_eq!(schema["required"], json!(["stderr"]));
+    for name in ["stderr", "cwd", "lang_hint", "max_tokens", "dry_run"] {
+        assert!(schema["properties"][name].is_object(), "{name}");
+    }
+}
+
+#[test]
+fn an_unknown_protocol_version_gets_the_newest() {
+    let replies = session(&[request(
+        1,
+        "initialize",
+        json!({ "protocolVersion": "1999-01-01" }),
+    )]);
+    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-11-25");
+}
+
+#[test]
+fn dry_run_call_returns_signature_and_queries() {
+    let replies = session(&[call(1, json!({ "stderr": LOG, "dry_run": true }))]);
+    let result = &replies[0]["result"];
+    assert_eq!(result["isError"], false);
+    let text = text(&replies[0]);
+    assert!(text.contains("_Privacy Audit: 0 network calls_"), "{text}");
+    assert!(text.contains("ERR_MODULE_NOT_FOUND"), "{text}");
+    for lane in ["[issues]", "[changes]", "[ecosystem]"] {
+        assert!(text.contains(lane), "{text}");
+    }
+    for leak in ["jdoe", "/home/", "\x1b"] {
+        assert!(!text.contains(leak), "{text}");
+    }
+}
+
+#[test]
+fn a_live_call_without_a_key_says_what_to_do() {
+    let replies = session(&[call(1, json!({ "stderr": LOG }))]);
+    assert_eq!(replies[0]["result"]["isError"], true);
+    let text = text(&replies[0]);
+    assert!(
+        text.contains("EXA_API_KEY") && text.contains("dry_run"),
+        "{text}"
+    );
+}
+
+#[test]
+fn bad_arguments_never_fall_through_to_a_live_search() {
+    let cases = [
+        json!({}),
+        json!({ "stderr": 5 }),
+        json!({ "stderr": "" }),
+        json!({ "stderr": LOG, "dry_run": "true" }),
+        json!({ "stderr": LOG, "dryRun": true }),
+        json!({ "stderr": LOG, "lang_hint": "rust" }),
+        json!({ "stderr": LOG, "max_tokens": 1 }),
+        json!({ "stderr": LOG, "cwd": 1 }),
+    ];
+    let frames: Vec<String> = cases
+        .iter()
+        .enumerate()
+        .map(|(i, args)| call(i as u32 + 1, args.clone()))
+        .collect();
+    for reply in session(&frames) {
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(!text(&reply).contains("EXA_API_KEY"), "{reply}");
+    }
+}
+
+#[test]
+fn protocol_errors_keep_the_server_running() {
+    let replies = session(&[
+        "this is not json".into(),
+        String::new(),
+        request(1, "resources/list", json!({})),
+        request(2, "tools/call", json!({ "name": "nope", "arguments": {} })),
+        "[]".into(),
+        json!({ "jsonrpc": "2.0", "id": 9, "result": {} }).to_string(),
+        request(3, "ping", json!({})),
+    ]);
+    // The tool call is answered from its own task, so order is not fixed.
+    let mut codes: Vec<i64> = replies
+        .iter()
+        .filter_map(|r| r["error"]["code"].as_i64())
+        .collect();
+    codes.sort_unstable();
+    assert_eq!(codes, [-32700, -32602, -32601, -32600]);
+    assert_eq!(reply(&replies, 1)["error"]["code"], -32601);
+    assert_eq!(reply(&replies, 2)["error"]["code"], -32602);
+    assert_eq!(reply(&replies, 3)["result"], json!({}));
+    assert_eq!(replies.len(), 5);
+}
+
+#[test]
+fn a_huge_log_is_cut_to_its_tail() {
+    let mut log = "noise noise noise\n".repeat(100_000);
+    log.push_str(LOG);
+    let replies = session(&[call(1, json!({ "stderr": log, "dry_run": true }))]);
+    assert!(text(&replies[0]).contains("ERR_MODULE_NOT_FOUND"));
+}
+
+#[test]
+fn diagnose_dry_run_reads_stdin() {
+    let output = run(&["diagnose", "--dry-run", "--json"], LOG.as_bytes());
+    assert!(output.status.success(), "{output:?}");
+    let body: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(body["network_calls"], 0);
+    assert_eq!(body["queries"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn diagnose_without_a_key_fails_on_stderr() {
+    let output = run(&["diagnose"], LOG.as_bytes());
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("EXA_API_KEY"));
+}
+
+#[test]
+fn print_skill_prints_the_bundled_file() {
+    let output = run(&["print-skill"], b"");
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        include_str!("../skills/faultvet/SKILL.md")
+    );
+}
+
+#[test]
+fn print_config_is_valid_json_for_this_executable() {
+    let output = run(&["print-config"], b"");
+    assert!(output.status.success());
+    let config: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let server = &config["mcpServers"]["faultvet"];
+    let command = std::path::Path::new(server["command"].as_str().unwrap());
+    assert!(command.is_absolute() && command.exists());
+    assert_eq!(server["args"], json!(["mcp"]));
+    assert!(server["env"]["EXA_API_KEY"].is_string());
+}
