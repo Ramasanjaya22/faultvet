@@ -160,6 +160,11 @@ pub fn detect(log: &str) -> Language {
                 8,
             ),
             (r"\bERR_[A-Z_]+\b", 6),
+            // Package manager logs carry no frames or file names.
+            (
+                r"(?m)^[ \t]*(?:npm (?:error|ERR!|warn)|pnpm |yarn (?:error|install)|\u{27a4} YN\d{4})|ERESOLVE",
+                8,
+            ),
             (
                 r"\[vite\]|\bvite v\d|Rollup|\besbuild\b|\[ERROR\]|webpack|Next\.js|next build|Turbopack|Failed to compile",
                 6,

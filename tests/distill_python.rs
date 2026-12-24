@@ -186,3 +186,38 @@ fn the_headline_bound_holds_in_bytes() {
     assert!(s.core_message.len() <= 180, "{s:?}");
     assert!(s.core_message.ends_with('…'), "{s:?}");
 }
+
+#[test]
+fn a_failed_pip_build_reports_the_inner_exception() {
+    let s = signature(concat!(
+        "Collecting numpy==1.24.0\n  error: subprocess-exited-with-error\n",
+        "  ╰─> [8 lines of output]\n      Traceback (most recent call last):\n",
+        "        File \"/usr/lib/python3.12/site-packages/pip/_vendor/x.py\", line 353, in <module>\n",
+        "          main()\n",
+        "        File \"/tmp/e/lib/python3.12/site-packages/setuptools/__init__.py\", line 10, in <module>\n",
+        "          import distutils.core\n",
+        "      AttributeError: module 'pkgutil' has no attribute 'ImpImporter'\n",
+        "      [end of output]\n",
+        "ERROR: Failed to build 'numpy' when getting requirements to build wheel\n",
+    ));
+    assert_eq!(s.error_code.as_deref(), Some("AttributeError"), "{s:?}");
+    assert!(s.core_message.contains("ImpImporter"), "{s:?}");
+    assert_eq!(packages(&s)[0], "numpy", "{s:?}");
+    assert!(!packages(&s).contains(&"pip"), "{s:?}");
+}
+
+#[test]
+fn exception_group_gutters_are_not_part_of_the_error() {
+    let s = signature(concat!(
+        "  + Exception Group Traceback (most recent call last):\n",
+        "  |   File \"/app/main.py\", line 10, in <module>\n  |     asyncio.run(main())\n",
+        "  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)\n",
+        "  +-+---------------- 1 ----------------\n",
+        "    | Traceback (most recent call last):\n",
+        "    |   File \"/app/.venv/lib/python3.12/site-packages/httpx/_client.py\", line 5, in boom\n",
+        "    |     raise ValueError(\"inner boom\")\n    | ValueError: inner boom\n",
+        "    +------------------------------------\n",
+    ));
+    assert_signature(&s, "ValueError", "inner boom", &["httpx"]);
+    assert!(!s.core_message.contains('|'), "{s:?}");
+}

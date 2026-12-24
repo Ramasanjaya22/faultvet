@@ -128,6 +128,11 @@ fn failure(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
+/// JSON-RPC allows nothing structured as an id, and echoing one would.
+fn is_id(id: &Value) -> bool {
+    matches!(id, Value::String(_) | Value::Number(_) | Value::Null)
+}
+
 /// The reply to one message, if it wants one.
 async fn handle(message: Value) -> Option<Value> {
     let Value::Object(message) = message else {
@@ -138,11 +143,19 @@ async fn handle(message: Value) -> Option<Value> {
         if message.contains_key("result") || message.contains_key("error") {
             return None;
         }
-        let id = message.get("id").cloned().unwrap_or(Value::Null);
+        let id = message
+            .get("id")
+            .cloned()
+            .filter(is_id)
+            .unwrap_or(Value::Null);
         return Some(failure(id, INVALID_REQUEST, "missing method"));
     };
     // No id means a notification, which is never answered.
     let id = message.get("id")?.clone();
+    if !is_id(&id) {
+        let why = "`id` must be a string or a number";
+        return Some(failure(Value::Null, INVALID_REQUEST, why));
+    }
     let params = message.get("params").cloned().unwrap_or(Value::Null);
     Some(match method {
         "initialize" => success(id, initialize(&params)),
@@ -202,6 +215,10 @@ fn tool() -> Value {
 
 /// Strict on purpose: a mistyped `dry_run` must not turn into a live search.
 fn arguments(mut args: Map<String, Value>) -> Result<(Request, bool), String> {
+    // Elsewhere null means "not given"; here that would search live.
+    if args.get("dry_run").is_some_and(Value::is_null) {
+        return Err("`dry_run` must be true or false; omit it to search".into());
+    }
     let mut take = |name: &str| args.remove(name).filter(|v| !v.is_null());
     let Some(Value::String(stderr)) = take("stderr") else {
         return Err("`stderr` (string) is required".into());

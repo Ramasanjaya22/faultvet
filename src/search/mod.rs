@@ -116,7 +116,7 @@ pub fn plan_queries(
 ) -> Vec<SearchQuery> {
     let clean = |text: &str| -> String {
         let (scrubbed, _) = scrubber.scrub(text);
-        let public = without_private(&without_urls(&scrubbed), private);
+        let public = without_private(&without_aliases(&without_urls(&scrubbed)), private);
         truncate_chars(&without_placeholders(&public), MAX_QUERY_CHARS)
     };
 
@@ -200,11 +200,19 @@ fn without_urls(text: &str) -> String {
     URL.replace_all(text, "").into_owned()
 }
 
+/// `@/x`, `~/x`, `#x/y` and `./x` point into the user's own tree by convention.
+fn without_aliases(text: &str) -> String {
+    static ALIAS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(["'`])(?:(?:~|@|\.\.?|#[\w\-]*)/)[^"'`\s]*"#).expect("alias regex")
+    });
+    ALIAS.replace_all(text, "$1").into_owned()
+}
+
 /// Placeholders mean nothing to a search engine.
 pub fn without_placeholders(text: &str) -> String {
     static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r#"<(?:LOCAL_PATH|SECRET|PRIVATE_IP|IP|INTERNAL_HOST|PRIVATE_REPO|ADDR|UUID|TIME|PID|EMAIL|USER|HOST|HEX|MAC)>(?:[/:@][^\s"'`()]*)?"#,
+            r#"<(?:LOCAL_PATH|SECRET|PRIVATE_IP|IP|INTERNAL_HOST|PRIVATE_REPO|PROJECT|PII|ADDR|UUID|TIME|PID|EMAIL|USER|HOST|HEX|MAC)>(?:[/:@][^\s"'`()]*)?"#,
         )
         .expect("placeholder regex")
     });

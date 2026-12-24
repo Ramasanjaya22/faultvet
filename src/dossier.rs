@@ -358,8 +358,18 @@ fn clean_text(text: &str, scrubber: &Scrubber, max: usize) -> String {
 }
 
 fn clean_highlights(raw: &[String], scrubber: &Scrubber) -> Vec<String> {
+    // The header fields of a GitHub issue page, which say nothing of the fix.
+    static METADATA: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(^|\s)-[ \t]+(?:State Reason|State|Author|Created|Updated|Closed|Merged|Repository|Number):",
+            r"[ \t]*\S*(?:[ \t]+\([^)\n]*\))?",
+            r"(?:[ \t]+\d{2}:\d{2}(?::\d{2})?(?:[ \t]*(?:UTC|Z|[+\-]\d{2}:?\d{2}))?)?",
+        ))
+        .expect("metadata regex")
+    });
     let mut out: Vec<String> = Vec::new();
     for highlight in raw {
+        let highlight = METADATA.replace_all(highlight, "${1}");
         let kept: Vec<&str> = highlight
             .lines()
             .flat_map(|l| l.split("[...]"))
@@ -372,6 +382,48 @@ fn clean_highlights(raw: &[String], scrubber: &Scrubber) -> Vec<String> {
     }
     out
 }
+
+/// Links are addresses, not words: two pages citing the same documentation
+/// need not be about the same error.
+fn without_urls(text: &str) -> std::borrow::Cow<'_, str> {
+    static URL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)\b(?:https?|wss?|ftp)://[^\s)\]>"'`]+"#).expect("url regex")
+    });
+    URL.replace_all(text, " ")
+}
+
+/// Specific codes that still usually mean a mistake in one's own code, so
+/// without a package they prove nothing.
+const EVERYDAY_CODES: &[&str] = &[
+    "TS1005",
+    "TS1109",
+    "TS1128",
+    "TS2304",
+    "TS2305",
+    "TS2307",
+    "TS2322",
+    "TS2339",
+    "TS2345",
+    "TS2532",
+    "TS2551",
+    "TS2554",
+    "TS2741",
+    "TS2769",
+    "TS7006",
+    "TS18046",
+    "TS18047",
+    "TS18048",
+    "EACCES",
+    "EADDRINUSE",
+    "ECONNREFUSED",
+    "ECONNRESET",
+    "EEXIST",
+    "ENOENT",
+    "ENOTFOUND",
+    "EPERM",
+    "ETIMEDOUT",
+    "ERR_MODULE_NOT_FOUND",
+];
 
 /// Codes so common that sharing one says little.
 const GENERIC_CODES: &[&str] = &[
@@ -397,6 +449,8 @@ const STOPWORDS: &[&str] = &[
     "the", "and", "for", "are", "not", "with", "this", "that", "from", "you", "your", "can", "has",
     "have", "was", "were", "does", "did", "will", "been", "use", "used", "using", "see", "its",
     "than", "then", "else", "but", "error", "errors", "because", "which", "when", "only",
+    // "visit <link> for the full message" is in every such error.
+    "visit", "full", "message",
 ];
 /// Package names that are also ordinary English words.
 const WORDLIKE: &[&str] = &[
@@ -425,7 +479,8 @@ fn fold(text: &str) -> String {
 impl Terms {
     fn of(signature: &ErrorSignature) -> Self {
         static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"[a-z_$][a-z0-9_$]*(?:[.\-][a-z0-9_$]+)*").expect("term regex")
+            // A numbered error such as React's `#418` is its number.
+            Regex::new(r"[a-z_$][a-z0-9_$]*(?:[.\-][a-z0-9_$]+)*|#\d{2,}").expect("term regex")
         });
         let packages: Vec<String> = signature
             .upstream_targets
@@ -446,7 +501,7 @@ impl Terms {
             .unwrap_or_default();
         // Every uv failure shares its verdict sentence: matching it proves nothing.
         let message = signature.core_message.replacen(python::NO_SOLUTION, "", 1);
-        let message = without_placeholders(&message).to_lowercase();
+        let message = without_urls(&without_placeholders(&message)).to_lowercase();
         let mut tokens: Vec<String> = Vec::new();
         for token in TOKEN.find_iter(&message).map(|m| m.as_str()) {
             if token.len() >= 3
@@ -469,6 +524,13 @@ impl Terms {
     fn find(&self, url: &Url, title: &str, highlights: &[String]) -> Found {
         let text = format!("{title}\n{}\n{}", url.path(), highlights.join("\n")).to_lowercase();
         let folded = fold(&text);
+        let prose = format!(
+            "{}\n{}\n{}",
+            without_urls(title),
+            url.path(),
+            without_urls(&highlights.join("\n"))
+        )
+        .to_lowercase();
         let mut matched = Vec::new();
 
         let mentioned: Vec<bool> = self
@@ -482,7 +544,7 @@ impl Terms {
 
         let mut specific_code = false;
         if let Some((code, re)) = &self.code {
-            if re.is_match(&text) {
+            if re.is_match(&prose) {
                 matched.push(code.clone());
                 specific_code = !GENERIC_CODES.contains(&code.as_str());
             }
@@ -491,7 +553,7 @@ impl Terms {
         let tokens: Vec<&String> = self
             .tokens
             .iter()
-            .filter(|t| contains_word(&text, t))
+            .filter(|t| contains_word(&prose, t))
             .collect();
         let needed = match self.tokens.len() {
             n @ 0..=2 => n,
@@ -502,8 +564,17 @@ impl Terms {
         matched.extend(tokens.into_iter().cloned());
 
         let same_error = specific_code || enough_tokens;
+        // With no package to name, the code and the words must both agree.
+        let unpackaged = self.packages.is_empty()
+            && specific_code
+            && enough_tokens
+            && self.tokens.len() >= 3
+            && !self
+                .code
+                .as_ref()
+                .is_some_and(|(code, _)| EVERYDAY_CODES.contains(&code.as_str()));
         Found {
-            direct: same_error && mentioned.first() == Some(&true),
+            direct: unpackaged || (same_error && mentioned.first() == Some(&true)),
             relevant: same_error || mentioned.contains(&true),
             matched,
         }

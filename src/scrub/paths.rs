@@ -11,6 +11,9 @@ use regex::Regex;
 
 use super::{ScrubStats, LOCAL_PATH};
 
+/// Longest URL scheme looked for.
+const MAX_SCHEME: usize = 32;
+
 /// Longest quoted or parenthesised run searched for its closing character.
 const CLOSE_SEARCH: usize = 1024;
 
@@ -31,7 +34,10 @@ fn dependency_binary<'a>(path: &'a str, requirer: &str) -> Option<&'a str> {
     static BINARY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"^\.\.?[/\\](?:.*[/\\])?",
-            r"(([\w\-.]+?)[.\-](?:darwin|linux|win32|freebsd|android)-[a-z0-9_\-]+\.node)$",
+            r"(([\w\-.]+?)[.\-](?:darwin|linux|win32|freebsd|android|openharmony)",
+            r"-(?:x64|arm64|arm|ia32|ppc64|s390x|riscv64|loong64|universal)",
+            r"(?:-(?:gnu|musl|msvc|eabi|gnueabi|gnueabihf|musleabi|musleabihf|androideabi))?",
+            r"\.node)$",
         ))
         .expect("native binary regex")
     });
@@ -57,8 +63,13 @@ fn requiring_package(text: &str) -> Option<&str> {
     Some(REQUIRER.captures(text)?.get(1)?.as_str())
 }
 
-pub(super) fn scrub_paths(text: &str, stats: &mut ScrubStats) -> String {
-    let requirer = requiring_package(text);
+/// `is_local` says whether a package name is the project's own.
+pub(super) fn scrub_paths(
+    text: &str,
+    stats: &mut ScrubStats,
+    is_local: &dyn Fn(&str) -> bool,
+) -> String {
+    let requirer = requiring_package(text).filter(|name| !is_local(name));
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let (body, newline) = match line.strip_suffix('\n') {
@@ -66,6 +77,7 @@ pub(super) fn scrub_paths(text: &str, stats: &mut ScrubStats) -> String {
             None => (line, ""),
         };
         let scanned = scan_line(body, requirer, stats);
+        let scanned = quoted_relative(&scanned, stats);
         out.push_str(&relative_tokens(&scanned, stats));
         out.push_str(newline);
     }
@@ -113,11 +125,31 @@ fn boundary(before: &str) -> bool {
 
 fn ends_with_placeholder(before: &str) -> bool {
     before.strip_suffix('>').is_some_and(|head| {
-        head.rfind('<').is_some_and(|open| {
-            let name = &head[open + 1..];
-            !name.is_empty() && name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
-        })
+        let name = head
+            .bytes()
+            .rev()
+            .take_while(|b| b.is_ascii_uppercase() || *b == b'_')
+            .count();
+        name > 0 && head[..head.len() - name].ends_with('<')
     })
+}
+
+/// The end of `text`, at most `max` bytes of it.
+fn tail(text: &str, max: usize) -> &str {
+    let mut from = text.len().saturating_sub(max);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    &text[from..]
+}
+
+/// A compiler flag (`-I/opt/x`) or an escape left in serialised text
+/// (`boom\n/srv/x`): a path written straight after either is still a path.
+fn glued_lead(before: &str) -> bool {
+    static LEAD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:(?:^|[^A-Za-z0-9_\-./\\])-[A-Za-z]{1,16}|\\[nrt])$").expect("lead regex")
+    });
+    LEAD.is_match(tail(before, 24))
 }
 
 fn is_separator(c: char) -> bool {
@@ -129,19 +161,26 @@ fn start_at(line: &str, i: usize) -> Option<Start> {
     let rest = &line[i..];
     let bytes = rest.as_bytes();
     let first = *bytes.first()?;
-    let after_word = before
-        .chars()
-        .next_back()
-        .is_some_and(char::is_alphanumeric);
+    let glued = matches!(first, b'/' | b'~' | b'.' | b'$' | b'%') || first.is_ascii_alphabetic();
+    let glued = glued && glued_lead(before);
+    let after_word = !glued
+        && before
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric);
+    let bounded = || glued || boundary(before);
 
     if first.is_ascii_alphabetic() && !after_word {
         // `C:\`, `c:/`
         if bytes.get(1) == Some(&b':') && matches!(bytes.get(2), Some(b'/' | b'\\')) {
             return Some(Start::Path(3));
         }
-        let scheme_len = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
-            .unwrap_or(rest.len());
+        // Bounded, or a long run of `a.a.a.` is rescanned from every letter.
+        let scheme_len = bytes
+            .iter()
+            .take(MAX_SCHEME)
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+            .count();
         if rest[scheme_len..].starts_with(":/") {
             let scheme = rest[..scheme_len].to_ascii_lowercase();
             if matches!(
@@ -169,6 +208,10 @@ fn start_at(line: &str, i: usize) -> Option<Start> {
 
     match first {
         b'/' => {
+            // Checked first, so a long run of `////` is not rescanned.
+            if !bounded() {
+                return None;
+            }
             let slashes = rest.len() - rest.trim_start_matches('/').len();
             let next = rest[slashes..].chars().next()?;
             let named = next.is_alphanumeric()
@@ -176,7 +219,7 @@ fn start_at(line: &str, i: usize) -> Option<Start> {
                     next,
                     '_' | '.' | '@' | '~' | '$' | '[' | '(' | '%' | '{' | '-' | '+' | '\u{fffd}'
                 );
-            (named && boundary(before)).then_some(Start::Path(slashes))
+            named.then_some(Start::Path(slashes))
         }
         // UNC: `\\server\share`, `\\?\C:\`, `\\wsl$\`.
         b'\\' => {
@@ -192,8 +235,7 @@ fn start_at(line: &str, i: usize) -> Option<Start> {
             let len = tail
                 .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.')))
                 .unwrap_or(tail.len());
-            (tail[len..].starts_with(is_separator) && boundary(before))
-                .then_some(Start::Path(2 + len))
+            (tail[len..].starts_with(is_separator) && bounded()).then_some(Start::Path(2 + len))
         }
         b'$' | b'%' => {
             static ENV_HOME: LazyLock<Regex> = LazyLock::new(|| {
@@ -210,7 +252,7 @@ fn start_at(line: &str, i: usize) -> Option<Start> {
             let export = ["subpath '", "subpath \"", "Missing \""]
                 .iter()
                 .any(|lead| before.ends_with(lead));
-            (boundary(before) && !export).then_some(Start::Path(prefix.len()))
+            (bounded() && !export).then_some(Start::Path(prefix.len()))
         }
         _ => None,
     }
@@ -233,8 +275,58 @@ fn path_end(line: &str, start: usize, prefix: usize) -> usize {
                 .then(|| closing_paren(line, body))
                 .flatten()
         })
-        .unwrap_or_else(|| unquoted_end(line, start, body));
+        .unwrap_or_else(|| trailing_words(line, start, unquoted_end(line, start, body)));
     trim_location(line, body, end)
+}
+
+/// `report.csv`, `.env` and `page.tsx` are whole file names; `clients` and
+/// `app-1.2` may be the first word of a longer one.
+fn has_extension(path: &str) -> bool {
+    let name = path.rsplit(is_separator).next().unwrap_or(path);
+    name.rsplit_once('.').is_some_and(|(_, e)| {
+        (1..=8).contains(&e.len())
+            && e.bytes().all(|b| b.is_ascii_alphanumeric())
+            && e.bytes().any(|b| b.is_ascii_alphabetic())
+    })
+}
+
+/// Nothing marks where `/srv/clients/globex merger plan` ends, so the words that
+/// follow an unquoted path go with it, up to punctuation or to a word that
+/// plainly starts the rest of the sentence.
+fn trailing_words(line: &str, start: usize, mut end: usize) -> usize {
+    const SENTENCE: &[&str] = &[
+        "already", "are", "because", "but", "can't", "cannot", "could", "couldn't", "did", "do",
+        "does", "doesn't", "exists", "exited", "failed", "fails", "has", "have", "is", "isn't",
+        "line", "no", "not", "returned", "returns", "then", "was",
+    ];
+    let path = &line[start..end];
+    let system = [
+        "/usr/", "/bin/", "/sbin/", "/lib/", "/lib64/", "/etc/", "/dev/", "/proc/",
+    ]
+    .iter()
+    .any(|root| path.starts_with(root));
+    if system || has_extension(path) || PACKAGE_ROOTS.iter().any(|root| path.contains(root)) {
+        return end;
+    }
+    while let Some(rest) = line[end..].strip_prefix(' ') {
+        if !rest.starts_with(char::is_alphanumeric) {
+            break;
+        }
+        let stop = rest.find(|c: char| {
+            c.is_whitespace()
+                || matches!(c, ':' | ',' | ';' | '(' | ')' | '<' | '>' | '"' | '|' | '=')
+        });
+        let word = &rest[..stop.unwrap_or(rest.len())];
+        // `spawn /x/tool ENOENT` keeps its code.
+        let errno = word.len() >= 4
+            && word.starts_with('E')
+            && word.bytes().all(|b| b.is_ascii_uppercase() || b == b'_');
+        if errno || SENTENCE.contains(&word) {
+            break;
+        }
+        end += 1 + word.len();
+    }
+    end
 }
 
 /// A quote followed by a letter is an apostrophe, as in `O'Brien`.
@@ -283,7 +375,14 @@ fn unquoted_end(line: &str, start: usize, body: usize) -> usize {
                 let drive = next.is_some_and(is_separator)
                     && head.ends_with(|c: char| c.is_ascii_alphabetic())
                     && head[..head.len() - 1].ends_with(is_separator);
-                if !drive {
+                // `/srv/globex:app/dir` goes on; `/x/y.js:12:5` does not.
+                let more = next.is_some_and(|n| !n.is_whitespace())
+                    && line[i + 1..]
+                        .chars()
+                        .take(256)
+                        .take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '`' | ')'))
+                        .any(is_separator);
+                if !drive && !more {
                     break;
                 }
             }
@@ -322,12 +421,18 @@ fn continuation(line: &str, start: usize, space: usize) -> Option<usize> {
     }
 
     // A later separator means these words are a middle segment: `My Project/src`.
-    if let Some((at, sep)) = rest.char_indices().take(64).find(|(_, c)| is_separator(*c)) {
+    let path = &line[start..space];
+    if let Some((at, sep)) = rest
+        .char_indices()
+        .take(128)
+        .find(|(_, c)| is_separator(*c))
+    {
         let chunk = &rest[..at];
         let plain = !chunk.is_empty()
             && !chunk.ends_with(char::is_whitespace)
             && !chunk.contains([':', '"', '<', '>', '|', ',', ';', '=', '`'])
-            && chunk.split_whitespace().count() <= 4;
+            // After a whole file name, many words are more likely prose.
+            && (!has_extension(path) || chunk.split_whitespace().nth(4).is_none());
         if plain {
             return Some(space + gap + at + sep.len_utf8());
         }
@@ -349,21 +454,22 @@ fn continuation(line: &str, start: usize, space: usize) -> Option<usize> {
     let ends_line = rest[word_len..].trim().is_empty()
         || rest[word_len..].starts_with([':', ',', ';', ')', '"', '\'']);
     let capitalized = word.starts_with(char::is_uppercase);
-    let path = &line[start..space];
-    let segments: Vec<&str> = path.split(is_separator).filter(|s| !s.is_empty()).collect();
+    // Read from the end: splitting the whole path at every space is quadratic.
+    let mut segments = path.rsplit(is_separator).filter(|s| !s.is_empty());
+    let last = segments.next();
+    let parent = segments.next();
 
     // The path stops at the account name: `C:\Users\John Smith`.
-    let at_user = segments.len() >= 2 && {
-        let parent = segments[segments.len() - 2];
-        parent.eq_ignore_ascii_case("users") || parent == "home"
-    };
-    let user_words = segments.last().map_or(0, |s| s.split_whitespace().count());
-    if at_user && user_words <= 2 && (capitalized || ends_line) {
+    let at_user = parent.is_some_and(|p| p.eq_ignore_ascii_case("users") || p == "home");
+    if at_user
+        && last.is_some_and(|s| s.split_whitespace().nth(2).is_none())
+        && (capitalized || ends_line)
+    {
         return Some(space + gap + word_len);
     }
 
     // A final name with a space in it: `/x/My Documents`, `/x/My File.txt`.
-    let unfinished = segments.len() >= 2 && segments.last().is_some_and(|s| !s.contains('.'));
+    let unfinished = parent.is_some() && last.is_some_and(|s| !s.contains('.'));
     (unfinished && ends_line && (capitalized || word.contains('.')))
         .then_some(space + gap + word_len)
 }
@@ -412,6 +518,75 @@ fn package_tail(path: &str) -> Option<String> {
         root
     };
     Some(format!("{root}{inside}"))
+}
+
+/// Files that hold data or keys, whose names say what a project is about.
+const DATA_EXTENSIONS: &[&str] = &[
+    "bak", "csv", "db", "doc", "docx", "dump", "kdbx", "key", "ods", "p12", "parquet", "pdf",
+    "pem", "pfx", "pptx", "sqlite", "sqlite3", "tsv", "xls", "xlsx",
+];
+
+fn extension_of(path: &str) -> String {
+    let name = path.rsplit(is_separator).next().unwrap_or(path);
+    name.rsplit_once('.')
+        .map_or_else(String::new, |(_, e)| e.to_ascii_lowercase())
+}
+
+/// A quoted file name with directories (`'data/acme/customers.csv'`), or a
+/// quoted data file. `'react-dom/client'` has no extension and stays.
+fn quoted_relative(line: &str, stats: &mut ScrubStats) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut copied = 0;
+    let mut i = 0;
+    while let Some(c) = line[i..].chars().next() {
+        let at = i;
+        i += c.len_utf8();
+        if !matches!(c, '"' | '\'' | '`')
+            || line[..at]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+        {
+            continue;
+        }
+        let Some(end) = closing_quote(line, i, c) else {
+            continue;
+        };
+        let inside = &line[i..end];
+        if is_private_file(&line[..at], inside) {
+            out.push_str(&line[copied..i]);
+            out.push_str(LOCAL_PATH);
+            copied = end;
+            stats.local_paths += 1;
+        }
+        i = end + c.len_utf8();
+    }
+    out.push_str(&line[copied..]);
+    out
+}
+
+fn is_private_file(before: &str, inside: &str) -> bool {
+    if inside.starts_with(['/', '\\', '<', '@', ' '])
+        || inside.contains("://")
+        || inside.contains('<')
+        || PACKAGE_ROOTS.iter().any(|root| inside.contains(root))
+        || !has_extension(inside)
+    {
+        return false;
+    }
+    let extension = extension_of(inside);
+    if DATA_EXTENSIONS.contains(&extension.as_str()) {
+        return true;
+    }
+    if !inside.contains(is_separator) {
+        return false;
+    }
+    // `Cannot find module 'lodash/fp.js'` names a package's own file.
+    let lead = before.trim_end().to_ascii_lowercase();
+    let module = ["module", "package", "resolve", "import", "from", "subpath"]
+        .iter()
+        .any(|word| lead.ends_with(word));
+    !(module && ["cjs", "css", "js", "json", "less", "mjs", "scss"].contains(&extension.as_str()))
 }
 
 /// Relative paths with no `./`: `src/app/page.tsx`, `packages/web/node_modules/x`.
@@ -518,7 +693,10 @@ fn classify_relative(token: &str) -> Option<String> {
             | "web"
     );
     let own_tree = matches!(first, "src" | "components" | "pages" | "features");
-    (source || (asset && project_dir) || own_tree).then(|| LOCAL_PATH.to_string())
+    // `data/acme/q3.csv`, or any file two directories down.
+    let data = DATA_EXTENSIONS.contains(&extension);
+    let nested = normal.matches('/').nth(1).is_some() && has_extension(&normal);
+    (source || (asset && project_dir) || own_tree || data || nested).then(|| LOCAL_PATH.to_string())
 }
 
 /// Account names appearing in home paths, so bare mentions can be removed too.
@@ -559,10 +737,11 @@ pub(super) fn sweep(text: &str, stats: &mut ScrubStats) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     for m in HOMES.find_iter(&text) {
-        let token_start = text[..m.start()]
-            .rfind(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`'))
-            .map_or(0, |i| i + 1);
-        let lead = &text[token_start..m.start()];
+        let behind = tail(&text[..m.start()], 512);
+        let lead = behind
+            .rsplit(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`'))
+            .next()
+            .unwrap_or("");
         // Kept package tails and public URLs are intentional.
         if lead.contains("<LOCAL_PATH>/") || lead.contains("://") {
             continue;

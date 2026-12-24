@@ -132,7 +132,8 @@ impl LogDistiller for TsDistiller {
 }
 
 fn find_headline(log: &str) -> Headline {
-    typescript(log)
+    peers(log)
+        .or_else(|| typescript(log))
         .or_else(|| bundler(log))
         .or_else(|| node_coded(log))
         .or_else(|| typed(log))
@@ -142,6 +143,40 @@ fn find_headline(log: &str) -> Headline {
             code: system_code(log),
             ..Headline::default()
         })
+}
+
+/// A failed install names its conflict deep in a dependency tree: that line is
+/// the error, and the package asking for the peer is the one to fix.
+fn peers(log: &str) -> Option<Headline> {
+    if regex!(r"(?m)^npm (?:error|ERR!) (?:code )?ERESOLVE").is_match(log) {
+        let c = regex!(
+            r#"(?m)^npm (?:error|ERR!) (peer(?:Optional)? (@?[\w.\-/]+)@"[^"\n]*" from (@?[\w.\-/]+)@\S+)"#
+        )
+        .captures(log)?;
+        return Some(Headline {
+            message: c[1].to_string(),
+            code: Some("ERESOLVE".into()),
+            specifiers: vec![c[3].to_string(), c[2].to_string()],
+            symbols: Vec::new(),
+        });
+    }
+    if !log.contains("ERR_PNPM_PEER_DEP_ISSUES") {
+        return None;
+    }
+    let c = regex!(r"✕ ((?:unmet|missing) peer (@?[\w.\-/]+)@[^\n]*)").captures(log)?;
+    let above = &log[..c.get(0)?.start()];
+    let requirer = regex!(r"─┬ (@?[\w.\-/]+) \d").captures_iter(above).last();
+    let specifiers = requirer
+        .iter()
+        .map(|r| r[1].to_string())
+        .chain([c[2].to_string()])
+        .collect();
+    Some(Headline {
+        message: c[1].to_string(),
+        code: Some("ERR_PNPM_PEER_DEP_ISSUES".into()),
+        specifiers,
+        symbols: Vec::new(),
+    })
 }
 
 fn typescript(log: &str) -> Option<Headline> {
@@ -168,7 +203,7 @@ fn typescript(log: &str) -> Option<Headline> {
 fn bundler(log: &str) -> Option<Headline> {
     let unresolved = regex!(concat!(
         r#"(?m)(?:Rollup failed to resolve import|Failed to resolve import|Failed to resolve entry for package|Could not resolve|Can't resolve)"#,
-        r#"[ \t]+["']([^"'\n]+)["'][^\n]*"#,
+        r#":?[ \t]+["']([^"'\n]+)["'][^\n]*"#,
     ));
     let missing_export = regex!(concat!(
         r#"(?m)(?:["']([\w$]+)["'] is not exported (?:by|from) ["']([^"'\n]+)["'][^\n]*"#,
@@ -255,6 +290,12 @@ fn typed(log: &str) -> Option<Headline> {
             .unwrap_or("")
             .to_string();
     }
+    // ZodError prints its issues as JSON, so the line itself says only `[`.
+    if matches!(message.as_str(), "[" | "[{") {
+        if let Some(issue) = first_issue(&log[caps.get(0)?.end()..]) {
+            message = issue;
+        }
+    }
     let code = system_code(log)
         .or_else(|| (class != "Error" && class != "Type error").then(|| class.clone()));
     let message = if class == "Error" {
@@ -266,6 +307,21 @@ fn typed(log: &str) -> Option<Headline> {
         message,
         code,
         ..Headline::default()
+    })
+}
+
+/// The first entry of a JSON issue list, as `invalid_type: Required`.
+fn first_issue(json: &str) -> Option<String> {
+    let message = regex!(r#""message":[ \t]*"((?:[^"\\\n]|\\.)*)""#).captures(json)?;
+    // A quoted part is the user's field name or value: stop before it.
+    let message = message[1]
+        .split(['\'', '\\'])
+        .next()?
+        .trim_end_matches([' ', ',', ':']);
+    let code = regex!(r#""code":[ \t]*"(\w+)""#).captures(json);
+    Some(match code {
+        Some(code) => format!("{}: {message}", &code[1]),
+        None => message.to_string(),
     })
 }
 

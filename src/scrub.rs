@@ -7,13 +7,15 @@
 
 use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 use serde::Serialize;
 
 mod paths;
+
+use crate::distill::version;
 
 pub const LOCAL_PATH: &str = "<LOCAL_PATH>";
 pub const SECRET: &str = "<SECRET>";
@@ -28,6 +30,10 @@ pub struct ScrubStats {
     pub hex_addresses: usize,
     pub emails: usize,
     pub usernames: usize,
+    /// The project's own folder name.
+    pub project_names: usize,
+    /// Phone, card and ID numbers, addresses, data keys and string literals.
+    pub personal: usize,
     pub uuids: usize,
     pub timestamps: usize,
     pub pids: usize,
@@ -47,6 +53,8 @@ impl ScrubStats {
             + self.hex_addresses
             + self.emails
             + self.usernames
+            + self.project_names
+            + self.personal
     }
 }
 
@@ -100,6 +108,10 @@ const GENERIC_NAMES: &[&str] = &[
 pub struct Scrubber {
     roots: Vec<String>,
     names: BTreeSet<String>,
+    /// Project directories, read to tell its own packages from dependencies.
+    projects: Vec<PathBuf>,
+    /// Their folder names, which say what the user is working on.
+    folders: BTreeSet<String>,
 }
 
 impl Scrubber {
@@ -128,6 +140,17 @@ impl Scrubber {
 
     /// Treats the workspace root as a local path prefix, spaces and all.
     pub fn with_cwd(mut self, cwd: &Path) -> Self {
+        self.projects.push(cwd.to_path_buf());
+        let real = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+        if let Some(folder) = real.file_name().and_then(|n| n.to_str()) {
+            if folder.len() >= 4
+                && !is_generic(folder)
+                && !is_common_folder(folder)
+                && !version::is_dependency(cwd, folder)
+            {
+                self.folders.insert(folder.to_string());
+            }
+        }
         if let Some(cwd) = cwd.to_str() {
             self.add_root(cwd);
         }
@@ -172,13 +195,23 @@ impl Scrubber {
         let text = token_shapes(&text, &mut stats);
         let text = private_urls(&text, &mut stats);
         let text = self.mark_roots(&text);
-        let text = paths::scrub_paths(&text, &mut stats);
+        let is_local = |name: &str| {
+            self.projects
+                .iter()
+                .any(|dir| version::is_local_name(dir, name))
+        };
+        let text = paths::scrub_paths(&text, &mut stats, &is_local);
         let text = assignments(&text, &mut stats);
+        let text = context::credentials(&text, &mut stats);
         let text = identities(&text, &mut stats);
         let text = run_identifiers(&text, &mut stats);
+        let text = context::personal(&text, &mut stats);
+        let text = context::remotes(&text, &mut stats);
         let text = network(&text, &mut stats);
         let text = opaque_blobs(&text, &mut stats);
-        let text = redact_names(&text, &names, &mut stats);
+        let text = context::bare_tokens(&text, &mut stats);
+        let text = redact_names(&text, &names, "<USER>", &mut stats.usernames);
+        let text = redact_names(&text, &self.folders, "<PROJECT>", &mut stats.project_names);
         let text = paths::sweep(&text, &mut stats);
         (text, stats)
     }
@@ -222,6 +255,46 @@ fn is_generic(name: &str) -> bool {
     GENERIC_NAMES.iter().any(|g| g.eq_ignore_ascii_case(name))
 }
 
+/// Folder names that say nothing about the project in them.
+fn is_common_folder(name: &str) -> bool {
+    [
+        "api",
+        "apps",
+        "backend",
+        "client",
+        "core",
+        "demo",
+        "docs",
+        "example",
+        "examples",
+        "frontend",
+        "libs",
+        "main",
+        "monorepo",
+        "packages",
+        "playground",
+        "project",
+        "projects",
+        "repo",
+        "repos",
+        "sandbox",
+        "scripts",
+        "server",
+        "service",
+        "services",
+        "site",
+        "starter",
+        "temp",
+        "template",
+        "tests",
+        "tools",
+        "worker",
+        "workspace",
+    ]
+    .iter()
+    .any(|common| name.eq_ignore_ascii_case(common))
+}
+
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("scrub regex")
 }
@@ -232,6 +305,8 @@ macro_rules! regex {
         &*RE
     }};
 }
+
+mod context;
 
 /// Replaces every match and counts it; `f` returns `None` to leave a match alone.
 fn replace_counted(
@@ -402,12 +477,12 @@ fn assignments(text: &str, stats: &mut ScrubStats) -> String {
         r"(?:password|passwd|passphrase|pwd|secret|token|api[_\-]?key|access[_\-]?key|private[_\-]?key",
         r"|credential|auth|cookie|session|dsn|salt|_key|_pass)",
         r"[A-Za-z0-9_.\-]*)",
-        r#"(?P<sep>["']?[ \t]*(?:=>|=|:)[ \t]*)"#,
-        r#"(?P<value>"[^"\n]*"|'[^'\n]*'|`[^`\n]*`|[^\s,;&)\]}"'`]+)"#,
+        r#"(?P<sep>(?:\\?["'])?[ \t]*(?:=>|=|:)[ \t]*)"#,
+        r#"(?P<value>\\"[^"\n]*?\\"|"[^"\n]*"|'[^'\n]*'|`[^`\n]*`|[^\s,;&)\]}"'`]+)"#,
     ));
     let text = replace_counted(text, pair, &mut stats.secrets, |c| {
         let key = c["key"].to_ascii_lowercase();
-        let value = c["value"].trim_matches(['"', '\'', '`']);
+        let value = c["value"].trim_matches(['"', '\'', '`', '\\']);
         if value.is_empty()
             || value.starts_with('=')
             || is_placeholder(value)
@@ -637,7 +712,7 @@ fn ipv4(text: &str, stats: &mut ScrubStats) -> String {
 
 fn hosts(text: &str, stats: &mut ScrubStats) -> String {
     let internal = regex!(
-        r"(?i)\b[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?(?:\.[a-z0-9\-]+)*\.(?:local|internal|corp|lan|intranet|localdomain|home\.arpa)\b"
+        r"(?i)\b[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?(?:\.[a-z0-9\-]+)*\.(?:local|internal|corp|lan|intranet|intra|svc|localdomain|home\.arpa)\b"
     );
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
@@ -688,7 +763,12 @@ fn opaque_blobs(text: &str, stats: &mut ScrubStats) -> String {
 }
 
 /// Removes account and host names that turn up outside of paths.
-fn redact_names(text: &str, names: &BTreeSet<String>, stats: &mut ScrubStats) -> String {
+fn redact_names(
+    text: &str,
+    names: &BTreeSet<String>,
+    placeholder: &str,
+    count: &mut usize,
+) -> String {
     if names.is_empty() {
         return text.to_string();
     }
@@ -712,9 +792,9 @@ fn redact_names(text: &str, names: &BTreeSet<String>, stats: &mut ScrubStats) ->
             continue;
         }
         out.push_str(&text[last..m.start()]);
-        out.push_str("<USER>");
+        out.push_str(placeholder);
         last = m.end();
-        stats.usernames += 1;
+        *count += 1;
     }
     out.push_str(&text[last..]);
     out

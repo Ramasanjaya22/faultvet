@@ -148,6 +148,7 @@ fn bad_arguments_never_fall_through_to_a_live_search() {
         json!({ "stderr": "" }),
         json!({ "stderr": LOG, "dry_run": "true" }),
         json!({ "stderr": LOG, "dryRun": true }),
+        json!({ "stderr": LOG, "dry_run": null }),
         json!({ "stderr": LOG, "lang_hint": "rust" }),
         json!({ "stderr": LOG, "max_tokens": 1 }),
         json!({ "stderr": LOG, "cwd": 1 }),
@@ -185,6 +186,22 @@ fn protocol_errors_keep_the_server_running() {
     assert_eq!(reply(&replies, 2)["error"]["code"], -32602);
     assert_eq!(reply(&replies, 3)["result"], json!({}));
     assert_eq!(replies.len(), 5);
+}
+
+#[test]
+fn a_structured_id_is_rejected_not_echoed() {
+    let replies = session(&[
+        json!({ "jsonrpc": "2.0", "id": { "a": 1 }, "method": "ping" }).to_string(),
+        json!({ "jsonrpc": "2.0", "id": [1], "method": "ping" }).to_string(),
+        json!({ "jsonrpc": "2.0", "id": { "a": 1 } }).to_string(),
+        request(3, "ping", json!({})),
+    ]);
+    assert_eq!(replies.len(), 4, "{replies:?}");
+    for bad in &replies[..3] {
+        assert_eq!(bad["id"], Value::Null, "{bad}");
+        assert_eq!(bad["error"]["code"], -32600, "{bad}");
+    }
+    assert_eq!(reply(&replies, 3)["result"], json!({}));
 }
 
 #[test]

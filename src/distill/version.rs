@@ -16,6 +16,9 @@ use super::{python, ts, Language, TargetLib, VersionSource};
 /// Manifests larger than this are ignored.
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
+/// Most workspace members read.
+const MAX_MEMBERS: usize = 500;
+
 const JS_DEPENDENCY_TABLES: &[&str] = &[
     "dependencies",
     "devDependencies",
@@ -118,6 +121,31 @@ pub fn is_local_package(cwd: &Path, language: Language, name: &str) -> bool {
     }
 }
 
+/// Whether the project at `cwd` depends on or has installed `name`.
+pub fn is_dependency(cwd: &Path, name: &str) -> bool {
+    let wanted = normalize(name);
+    let installed_js = ts::is_package_name(name) && cwd.join("node_modules").join(name).is_dir();
+    let declared_js = read_json(&cwd.join("package.json")).is_some_and(|m| {
+        JS_DEPENDENCY_TABLES
+            .iter()
+            .any(|table| m.get(table).and_then(|t| t.get(name)).is_some())
+    });
+    installed_js
+        || declared_js
+        || site_packages(cwd)
+            .iter()
+            .any(|dir| installed_version(dir, &wanted).is_some())
+        || declared_requirements(cwd)
+            .iter()
+            .any(|(found, _)| *found == wanted)
+}
+
+/// Whether the JS package `name` belongs to the project rather than a registry.
+pub fn is_local_name(cwd: &Path, name: &str) -> bool {
+    local_js_names(cwd).iter().any(|local| local == name)
+        || is_local_package(cwd, Language::JsTs, name)
+}
+
 /// Names that are the project's own and must not be searched for.
 pub fn local_names(cwd: &Path, language: Language) -> Vec<String> {
     match language {
@@ -128,15 +156,17 @@ pub fn local_names(cwd: &Path, language: Language) -> Vec<String> {
 }
 
 fn local_js_names(cwd: &Path) -> Vec<String> {
+    let mut names = workspace_names(cwd);
+    names.extend(alias_names(cwd));
     let Some(manifest) = read_json(&cwd.join("package.json")) else {
-        return Vec::new();
+        return names;
     };
-    let mut names: Vec<String> = manifest
-        .get("name")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .into_iter()
-        .collect();
+    names.extend(
+        manifest
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    );
     for table in JS_DEPENDENCY_TABLES {
         let Some(entries) = manifest.get(table).and_then(Value::as_object) else {
             continue;
@@ -197,6 +227,197 @@ fn local_python_names(cwd: &Path) -> Vec<String> {
         names.extend(own.map(str::to_string));
     }
     names
+}
+
+/// The workspace root above `cwd` and every member of it: siblings are linked
+/// into the root's `node_modules`, where they look like any other dependency.
+fn workspace_names(cwd: &Path) -> Vec<String> {
+    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    for root in cwd.ancestors().take(6) {
+        let manifest = read_json(&root.join("package.json"));
+        let declared = manifest.as_ref().and_then(|m| m.get("workspaces"));
+        let mut patterns: Vec<String> = declared
+            .and_then(|w| w.as_array().or_else(|| w.get("packages")?.as_array()))
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        // Only the list items matter, so no YAML parser is needed.
+        if let Some(yaml) = read_capped(&root.join("pnpm-workspace.yaml")) {
+            patterns.extend(yaml.lines().filter_map(|line| {
+                let item = line.trim().strip_prefix("- ")?;
+                Some(item.trim_matches([' ', '"', '\'']).to_string())
+            }));
+        }
+        if patterns.is_empty() {
+            continue;
+        }
+        let members = patterns.iter().flat_map(|p| member_dirs(root, p));
+        return std::iter::once(root.to_path_buf())
+            .chain(members.take(MAX_MEMBERS))
+            .filter_map(|dir| {
+                let manifest = read_json(&dir.join("package.json"))?;
+                Some(manifest.get("name")?.as_str()?.to_string())
+            })
+            .collect();
+    }
+    Vec::new()
+}
+
+/// The directories a workspace pattern such as `packages/*` names.
+fn member_dirs(root: &Path, pattern: &str) -> Vec<PathBuf> {
+    let mut found = vec![root.to_path_buf()];
+    if pattern.starts_with('!') {
+        return Vec::new();
+    }
+    for part in pattern
+        .split('/')
+        .filter(|p| !matches!(*p, "" | "." | ".."))
+    {
+        let Some((head, tail)) = part.split_once('*') else {
+            found = found.into_iter().map(|dir| dir.join(part)).collect();
+            continue;
+        };
+        // `**` also reaches one and two levels further down.
+        let depth = if part == "**" { 3 } else { 1 };
+        let mut level = found;
+        found = Vec::new();
+        for _ in 0..depth {
+            level = level
+                .iter()
+                .flat_map(|dir| subdirectories(dir))
+                .filter(|dir| {
+                    let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    part == "**" || (name.starts_with(head) && name.ends_with(tail))
+                })
+                .take(MAX_MEMBERS)
+                .collect();
+            found.extend(level.iter().cloned());
+        }
+    }
+    found
+}
+
+fn subdirectories(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .take(2000)
+        .filter(|e| e.file_name() != "node_modules")
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
+/// Import prefixes that `tsconfig.json` maps into the project: the keys of
+/// `paths`, and whatever sits directly under `baseUrl`.
+fn alias_names(cwd: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut queue: Vec<PathBuf> = [
+        "tsconfig.json",
+        "tsconfig.base.json",
+        "tsconfig.app.json",
+        "jsconfig.json",
+    ]
+    .iter()
+    .map(|file| cwd.join(file))
+    .collect();
+    let mut read = 0;
+    while let Some(file) = queue.pop() {
+        let Some(config) = read_capped(&file)
+            .and_then(|text| serde_json::from_str::<Value>(&plain_json(&text)).ok())
+        else {
+            continue;
+        };
+        read += 1;
+        if read > 8 {
+            break;
+        }
+        let dir = file.parent().unwrap_or(cwd);
+        if let Some(base) = config.get("extends").and_then(Value::as_str) {
+            if base.starts_with('.') {
+                queue.push(dir.join(base));
+            }
+        }
+        let options = &config["compilerOptions"];
+        for key in options["paths"].as_object().into_iter().flatten() {
+            let prefix = key.0.trim_end_matches('*').trim_end_matches('/');
+            if !prefix.is_empty() {
+                names.push(prefix.to_string());
+            }
+        }
+        if let Some(base) = options["baseUrl"].as_str() {
+            let entries = std::fs::read_dir(dir.join(base));
+            for entry in entries.into_iter().flatten().flatten().take(500) {
+                let path = entry.path();
+                let source = path.extension().is_some_and(|e| {
+                    ["ts", "tsx", "js", "jsx"]
+                        .iter()
+                        .any(|known| e.eq_ignore_ascii_case(known))
+                });
+                let name = if path.is_dir() {
+                    path.file_name()
+                } else if source {
+                    path.file_stem()
+                } else {
+                    None
+                };
+                names.extend(
+                    name.and_then(|n| n.to_str())
+                        .filter(|n| *n != "node_modules" && !n.starts_with('.'))
+                        .map(str::to_string),
+                );
+            }
+        }
+    }
+    // A folder under `baseUrl` may share its name with a real dependency.
+    names.retain(|name| !is_dependency(cwd, name));
+    names
+}
+
+/// `tsconfig.json` allows comments and trailing commas.
+fn plain_json(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        if in_string {
+            out.push(c);
+            match c {
+                '\\' => out.extend(chars.next()),
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match (c, chars.peek()) {
+            ('/', Some('/')) => while chars.next_if(|c| *c != '\n').is_some() {},
+            ('/', Some('*')) => {
+                chars.next();
+                let mut previous = ' ';
+                for c in chars.by_ref() {
+                    if previous == '*' && c == '/' {
+                        break;
+                    }
+                    previous = c;
+                }
+            }
+            ('}' | ']', _) => {
+                let kept = out.trim_end().len();
+                if out[..kept].ends_with(',') {
+                    out.remove(kept - 1);
+                }
+                out.push(c);
+            }
+            _ => {
+                in_string = c == '"';
+                out.push(c);
+            }
+        }
+    }
+    out
 }
 
 fn set(target: &mut TargetLib, version: String, source: VersionSource) {

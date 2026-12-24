@@ -117,8 +117,10 @@ async fn run(mock: &Mock) -> (Report, Dossier) {
 async fn three_lanes_run_at_once_with_clean_queries() {
     let slow = Behaviour::Slow(Duration::from_millis(300), vec![]);
     let mock = Mock::new(slow.clone(), slow.clone(), slow);
+    // Only the fan-out is timed; local preparation is not what this checks.
+    let report = report(1200);
     let started = Instant::now();
-    run(&mock).await;
+    pipeline::investigate(&report, &mock, LONG).await.unwrap();
     assert!(
         started.elapsed() < Duration::from_millis(800),
         "not concurrent"
@@ -211,6 +213,98 @@ async fn lower_tiers_and_tangential_hits_are_weak() {
         let (_, dossier) = run(&Mock::hits(hits, vec![], vec![])).await;
         assert_eq!(dossier.signal_strength, SignalStrength::Weak, "{dossier:?}");
     }
+}
+
+/// The dossier for one log against one issue hit.
+async fn judge(log: &str, hit: SearchHit) -> Dossier {
+    let request = Request {
+        stderr: log.into(),
+        ..Request::default()
+    };
+    let report = pipeline::prepare(&request, Scrubber::new()).unwrap();
+    let mock = Mock::hits(vec![hit], vec![], vec![]);
+    pipeline::investigate(&report, &mock, LONG).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_shared_docs_link_is_not_a_shared_error() {
+    let log = "Error: Minified React error #418; visit https://react.dev/errors/418 for the full \
+               message\n    at Ko (/srv/app/node_modules/react-dom/cjs/react-dom.min.js:1:1)\n";
+    let typo = hit(
+        "https://github.com/facebook/react/issues/1",
+        "Docs typo",
+        "react-dom: the sidebar link https://react.dev/errors/418 gives the full page a wrong \
+         message",
+    );
+    let dossier = judge(log, typo).await;
+    assert_eq!(dossier.signal_strength, SignalStrength::Weak, "{dossier:?}");
+
+    let real = hit(
+        "https://github.com/facebook/react/issues/2",
+        "react-dom: Minified React error #418 on hydration",
+        "Minified React error #418 appears after upgrading react-dom.",
+    );
+    let dossier = judge(log, real).await;
+    assert_eq!(
+        dossier.signal_strength,
+        SignalStrength::Strong,
+        "{dossier:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_specific_code_is_enough_when_no_package_is_named() {
+    let log = "src/a.ts(1,1): error TS2589: Type instantiation is excessively deep and possibly \
+               infinite.\n";
+    let exact = hit(
+        "https://github.com/microsoft/TypeScript/issues/1",
+        "TS2589 on a recursive type",
+        "error TS2589: Type instantiation is excessively deep and possibly infinite.",
+    );
+    let dossier = judge(log, exact).await;
+    assert_eq!(
+        dossier.signal_strength,
+        SignalStrength::Strong,
+        "{dossier:?}"
+    );
+
+    // A generic code, or words alone, stay weak without a package.
+    let log = "TypeError: cannot read property of undefined while rendering the sidebar\n";
+    let similar = hit(
+        "https://github.com/a/b/issues/1",
+        "TypeError in sidebar",
+        "TypeError: cannot read property of undefined while rendering the sidebar",
+    );
+    let dossier = judge(log, similar).await;
+    assert_eq!(dossier.signal_strength, SignalStrength::Weak, "{dossier:?}");
+}
+
+#[tokio::test]
+async fn issue_page_metadata_is_not_shown_as_a_comment() {
+    let inline = hit(
+        "https://github.com/colinhacks/zod/issues/5",
+        "zod: ERR_MODULE_NOT_FOUND",
+        "- State: closed (completed) - Author: @octocat - Created: 2024-03-05T10:11:12Z \
+         - Updated: 2024-03-06 09:00:00 UTC - Repository: colinhacks/zod - Number: #5 \
+         Cannot find package 'zod' (ERR_MODULE_NOT_FOUND)",
+    );
+    let listed = hit(
+        "https://github.com/colinhacks/zod/issues/6",
+        "zod: ERR_MODULE_NOT_FOUND again",
+        "- State: open\n- Author: dependabot[bot]\n- Number: 6\n",
+    );
+    let mock = Mock::hits(vec![inline, listed], vec![], vec![]);
+    let (_, dossier) = run(&mock).await;
+    let shown: Vec<&String> = dossier
+        .evidence
+        .iter()
+        .flat_map(|e| &e.scrubbed_highlights)
+        .collect();
+    assert_eq!(
+        shown,
+        ["Cannot find package 'zod' (ERR_MODULE_NOT_FOUND)"],
+        "{dossier:?}"
+    );
 }
 
 #[tokio::test]

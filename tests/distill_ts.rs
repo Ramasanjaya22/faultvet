@@ -299,3 +299,60 @@ fn vite_entry_resolution_names_the_package_and_the_plugin() {
     assert!(s.core_message.contains("Unknown word"), "{s:?}");
     assert_eq!(packages(&s), ["vite"], "{s:?}");
 }
+
+#[test]
+fn zod_headline_is_its_first_issue() {
+    let s = signature(concat!(
+        "ZodError: [\n  {\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"name\"\n",
+        "    ],\n    \"message\": \"Required\"\n  }\n]\n",
+        "    at get error (/app/node_modules/zod/lib/types.js:55:31)\n",
+    ));
+    assert_signature(&s, Some("ZodError"), "invalid_type: Required", &["zod"]);
+    // The field name is the user's.
+    assert!(!s.core_message.contains("name"), "{s:?}");
+}
+
+#[test]
+fn pnpm_unmet_peer_names_both_packages() {
+    let s = signature(concat!(
+        " ERR_PNPM_PEER_DEP_ISSUES  Unmet peer dependencies\n\n.\n",
+        "└─┬ react-helmet-async 2.0.4\n  └── ✕ unmet peer react@^18: found 19.0.0\n",
+    ));
+    assert_signature(
+        &s,
+        Some("ERR_PNPM_PEER_DEP_ISSUES"),
+        "unmet peer react@^18: found 19.0.0",
+        &["react-helmet-async", "react"],
+    );
+    assert!(s.core_message.starts_with("unmet"), "{s:?}");
+}
+
+#[test]
+fn npm_eresolve_headline_is_the_conflicting_peer() {
+    let s = signature(concat!(
+        "npm error code ERESOLVE\nnpm error ERESOLVE unable to resolve dependency tree\n",
+        "npm error While resolving: web@1.0.0\nnpm error Found: react@19.0.0\n",
+        "npm error Could not resolve dependency:\n",
+        "npm error peer react@\"^18.2.0\" from react-helmet-async@2.0.4\n",
+    ));
+    assert_signature(
+        &s,
+        Some("ERESOLVE"),
+        "peer react@\"^18.2.0\" from react-helmet-async@2.0.4",
+        &["react-helmet-async", "react"],
+    );
+}
+
+#[test]
+fn bun_unresolved_import_after_a_colon() {
+    let s = signature(concat!(
+        "error: Could not resolve: \"hono/foo\". Maybe you need to \"bun install\"?\n",
+        "    at /app/src/index.ts:1:22\n",
+    ));
+    assert_signature(
+        &s,
+        Some("MODULE_NOT_FOUND"),
+        "Could not resolve: \"hono/foo\"",
+        &["hono"],
+    );
+}

@@ -71,9 +71,18 @@ impl LogDistiller for PythonDistiller {
     }
 
     fn distill(&self, log: &str) -> Distilled {
+        if let Some(found) = failed_build(log) {
+            return found;
+        }
         if let Some(found) = resolver(log) {
             return found;
         }
+        // An exception group draws a gutter down the left of its tracebacks.
+        let flat = log.contains("Exception Group Traceback").then(|| {
+            let gutter = regex!(r"(?m)^[ \t]*(?:\+[-+][-+ \d]*$|\+ |\| ?)");
+            gutter.replace_all(log, "").into_owned()
+        });
+        let log = flat.as_deref().unwrap_or(log);
         let lines: Vec<&str> = log.lines().collect();
         let exceptions = exceptions(&lines);
         let Some(last) = exceptions.last() else {
@@ -124,6 +133,48 @@ impl LogDistiller for PythonDistiller {
             runtime: Some("python".into()),
         }
     }
+}
+
+/// pip boxes a failed build's own traceback, indented, above a verdict that
+/// only says which package failed. The traceback is the error.
+fn failed_build(log: &str) -> Option<Distilled> {
+    let (_, after) = log.split_once("lines of output]")?;
+    let (block, _) = after.split_once("[end of output]")?;
+    if !block.contains(TRACEBACK) {
+        return None;
+    }
+    let indent = block
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.len() - l.trim_start_matches(' ').len())
+        .min()?;
+    let inner: Vec<&str> = block
+        .lines()
+        .map(|l| l.get(indent..).unwrap_or(""))
+        .collect();
+    let mut found = PythonDistiller.distill(&inner.join("\n"));
+    found.error_code.as_ref()?;
+
+    let failed = regex!(concat!(
+        r"Failed to build '([\w.\-]+)|Failed building wheel for ([\w.\-]+)",
+        r"|(?m:^Collecting ([\w.\-]+))",
+    ));
+    let built = failed
+        .captures_iter(log)
+        .last()
+        .and_then(|c| c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)));
+    // pip only ran the build; its frames are in every such traceback.
+    found.packages.retain(|p| p != "pip");
+    if let Some(built) = built {
+        let mut packages = Vec::new();
+        add(&mut packages, built.as_str());
+        for package in found.packages {
+            add(&mut packages, &package);
+        }
+        found.packages = packages;
+        found.import_names = false;
+    }
+    Some(found)
 }
 
 /// The PyPI name of an import whose distribution is a different word.
