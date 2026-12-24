@@ -203,8 +203,12 @@ pub fn markdown(report: &Report, dossier: &Dossier) -> String {
     if fits(&text) {
         return text;
     }
-    // The headline and the audit line are never the part that gets cut.
-    let head = signal_line(dossier) + &signature_lines(&report.signature);
+    // The headline, partial-search warning and audit line survive truncation.
+    let mut head = signal_line(dossier);
+    if !dossier.lane_failures.is_empty() {
+        head.push_str("\n_Search incomplete._\n");
+    }
+    head.push_str(&signature_lines(&report.signature));
     let footer = with_footer("", report, dossier.api_calls);
     let room = report
         .max_tokens

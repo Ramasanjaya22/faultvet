@@ -147,6 +147,12 @@ async fn empty_hits_with_a_failed_lane_report_unknown_upstream_status() {
     assert!(note.contains("unknown"), "{note}");
     assert!(!note.contains("Treat as a local"), "{note}");
     assert_eq!(json["lane_failures"].as_array().unwrap().len(), 1);
+
+    let mut compact = report;
+    compact.max_tokens = 200;
+    compact.signature.core_message = "long traceback detail ".repeat(100);
+    let markdown = faultvet::output::markdown(&compact, &dossier);
+    assert!(markdown.contains("Search incomplete"), "{markdown}");
 }
 
 #[tokio::test]
