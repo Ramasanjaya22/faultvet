@@ -330,11 +330,56 @@ sends 1, a made-up customer name in an application's own exception message.
 Median local time for B was 34 ms per case, from process start to queries, on one
 Linux x86_64 machine.
 
-### Live: not measured yet
+### Live: one run on 2026-12-24
 
-Whether the known page is found, and how often a local error is wrongly reported
-as `STRONG`, need a live run with an Exa key. No numbers are claimed until then.
-The harness does not measure report tokens or network latency.
+The same 16 cases, 12 upstream and 4 local-only, run once against Exa: 48
+searches for A, 48 for B, none failed.
+
+| Measure                                         | A: raw  | B: faultvet |
+| :---------------------------------------------- | :-----: | :---------: |
+| Known page in Exa's top 5 (12 upstream)         |    5    |      6      |
+| Known page in faultvet's top 5 (12 upstream)    |    6    |      5      |
+| False `STRONG` (4 local-only)                   |    0    |      0      |
+| Planted strings sent (of 57)                    |   57    |      1      |
+| Median local time per case                      | 0.02 ms |   35.2 ms   |
+
+Exa's top 5 takes the three searches' results in turn: each first hit, then each
+second. faultvet's top 5 is its own ranking of the same results. A has no ranking
+or signal of its own, so that row and its `STRONG` count are faultvet's rules
+applied to A's results. A's local time is only cutting the string.
+
+The measured gap is privacy: 57 planted strings sent against 1. This run does not
+show that faultvet finds answers better than a raw search.
+
+Limits:
+
+- One run and 12 upstream cases. A difference of one case is not a win, and the
+  two known-page rows point in opposite directions.
+- `STRONG` did not mean the listed answer was found. All 12 upstream cases were
+  `STRONG` in both arms, including four where neither arm found a listed page in
+  either top 5.
+- None of the four local-only queries names a package, so they are an easy test
+  for a false `STRONG`.
+- Only the listed pages count. Another page about the same error is scored as a
+  miss, and the misses were not judged by hand.
+- The lists were committed before the live run and have not changed since.
+- The logs are synthetic, 164 to 615 characters and uncoloured, so A sent each one
+  whole. The run says nothing about what ANSI codes or stack noise do to a search.
+- Two errors print the address of their own answer (`urllib3-libressl`,
+  `npm-optional-deps`). A sends it; faultvet removes URLs from queries.
+- Exa returned `publishedDate` for only 74 of the 480 results.
+- Network latency and report tokens were not measured.
+
+To rescore the saved run yourself, with no key and no network:
+
+```bash
+cargo build --release --example bench_rank
+bun bench/ab-test.ts --replay bench/results/2026-12-24T06-45-48-776Z
+```
+
+The saved files hold each request body and response, not the request headers. The
+ranking and `STRONG` results are computed by the current code, so they can move
+when those rules change.
 
 ## Scope and limitations (v0.1)
 
