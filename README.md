@@ -84,7 +84,7 @@ model judges them against the local code.
 
 | Signal   | Meaning                                                                |
 | -------- | ---------------------------------------------------------------------- |
-| `STRONG` | A release, pull request or issue names both the package and the error. |
+| `STRONG` | A release, pull request or issue names the main package and matches the error code or message. With no package in the log, it must match both a specific code and the message. |
 | `WEAK`   | Related pages only.                                                    |
 | `NONE`   | Nothing relevant. The report says to debug the local code.             |
 
@@ -332,9 +332,9 @@ Linux x86_64 machine.
 
 ### Live: not measured yet
 
-Whether the known page is found, how often a local error is wrongly reported as
-`STRONG`, and token and latency figures need a live run with an Exa key. No
-numbers are claimed until then.
+Whether the known page is found, and how often a local error is wrongly reported
+as `STRONG`, need a live run with an Exa key. No numbers are claimed until then.
+The harness does not measure report tokens or network latency.
 
 ## Scope and limitations (v0.1)
 
