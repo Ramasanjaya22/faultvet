@@ -62,6 +62,61 @@ _Privacy Audit: 0 network calls_
 The fixture points at `/home/jdoe/work/acme-shop/src/missing.mjs`; its local path
 was removed before the signature or queries existed.
 
+## Install with an AI agent
+
+Paste this prompt into Claude Code, Codex or OpenCode:
+
+> Install and configure faultvet by following
+> https://github.com/Ramasanjaya22/faultvet/blob/main/docs/AGENT-INSTALL.md.
+> Download a prebuilt release (or use npm/source if needed), register the
+> faultvet MCP server for the agent you are running in, install the bundled
+> skill, and verify with `faultvet doctor` and a dry run. Never print, log or
+> commit `EXA_API_KEY`. Report the binary path, config files changed and
+> verification output.
+
+The [agent install guide](docs/AGENT-INSTALL.md) has the full per-platform
+download block, exact config paths and verification steps. Once `faultvet` is
+installed (`~/.local/bin/faultvet` in these examples), the MCP registration
+commands are:
+
+**Claude Code** — writes `.mcp.json` in the current project (`--scope user` for
+all projects):
+
+```bash
+claude mcp add faultvet --scope project \
+  -e 'EXA_API_KEY=${EXA_API_KEY:-}' -- "$HOME/.local/bin/faultvet" mcp
+```
+
+**Codex** — writes `~/.codex/config.toml`; make sure its
+`[mcp_servers.faultvet]` table includes `env_vars = ["EXA_API_KEY"]` so live
+searches read the key from your environment:
+
+```bash
+codex mcp add faultvet -- "$HOME/.local/bin/faultvet" mcp
+```
+
+**OpenCode** — writes the global config (`~/.config/opencode/opencode.json`):
+
+```bash
+if [ -n "${EXA_API_KEY:-}" ]; then
+  opencode mcp add faultvet --global --env 'EXA_API_KEY={env:EXA_API_KEY}' -- "$HOME/.local/bin/faultvet" mcp
+else
+  opencode mcp add faultvet --global -- "$HOME/.local/bin/faultvet" mcp
+fi
+```
+
+Install the trigger skill for all three; Claude Code reads `.claude/skills`,
+Codex and OpenCode read `.agents/skills`:
+
+```bash
+mkdir -p .claude/skills/faultvet .agents/skills/faultvet
+"$HOME/.local/bin/faultvet" print-skill > .claude/skills/faultvet/SKILL.md
+cp .claude/skills/faultvet/SKILL.md .agents/skills/faultvet/SKILL.md
+```
+
+Then reload the agent and call `diagnose_error` with `dry_run: true`. Check the
+binary and skill with `faultvet doctor`.
+
 ## How a failure moves through it
 
 1. **Scrub.** ANSI escapes and terminal noise go first. Local paths, IP addresses,
@@ -111,11 +166,13 @@ Agents rarely call a diagnostic tool on their own without a trigger rule. Export
 the bundled skill so the tool gets used:
 
 ```bash
-mkdir -p .agents/skills/faultvet
+mkdir -p .agents/skills/faultvet .claude/skills/faultvet
 ./target/release/faultvet print-skill > .agents/skills/faultvet/SKILL.md
+cp .agents/skills/faultvet/SKILL.md .claude/skills/faultvet/SKILL.md
 ```
 
-Use `.claude/skills/faultvet/SKILL.md` for Claude Code. `faultvet doctor` reports
+Claude Code reads `.claude/skills`, while Codex and OpenCode read `.agents/skills`.
+`faultvet doctor` reports
 whether the key is set (never its value), local pipeline timing and whether the
 skill is installed; it reads only and makes no network calls.
 
