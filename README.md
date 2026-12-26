@@ -176,6 +176,9 @@ Read the dry run before sending a log you care about. See
 
 ## Manual and checks
 
+- [Install guide for AI agents](docs/AGENT-INSTALL.md) — step-by-step setup for
+  Claude Code, Codex and OpenCode, including copy-paste commands, MCP config,
+  skill paths and verification.
 - [Full manual](docs/README-full.md) — architecture, MCP tool contract, privacy
   boundary, limitations and benchmark details.
 - [Bundled agent skill](skills/faultvet/SKILL.md) — the trigger rules `print-skill`

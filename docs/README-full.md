@@ -98,6 +98,10 @@ model judges them against the local code.
 
 ## Quick start
 
+Installing from Claude Code, Codex or OpenCode? Use the
+[install guide for AI agents](AGENT-INSTALL.md) with copy-paste commands, MCP
+config paths and verification steps.
+
 ### 1. Build
 
 Prebuilt archives for Linux x64/arm64 (glibc and musl), macOS x64/arm64 and
