@@ -6,7 +6,10 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
-use super::{is_placeholder, is_type_word, re, replace_counted, ScrubStats, SECRET};
+use super::names::reads_as_words;
+use super::{
+    is_mangled_symbol, is_placeholder, is_type_word, re, replace_counted, ScrubStats, SECRET,
+};
 
 const PII: &str = "<PII>";
 
@@ -164,10 +167,60 @@ fn looks_random(value: &str) -> bool {
     value.len() >= 8 && value.bytes().any(|b| b.is_ascii_digit())
 }
 
+/// `setPassword("...")`, `StringCredentialValue("...")`: the literal argument
+/// of a call whose name says it takes or returns a credential.
+fn call_literals(text: &str, count: &mut usize) -> String {
+    let call = regex!(concat!(
+        r#"(?i)\b[A-Za-z_][A-Za-z0-9_:.\-]*?"#,
+        r#"(?:password|passwd|passphrase|passcode|secret|token|credential|api_?key|access_?key|totp|hotp|otp)"#,
+        r#"[A-Za-z0-9_:.\-]*[ \t]*\([^)\n]{0,300}\)"#,
+    ));
+    let literal = regex!(r#""(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'"#);
+    replace_counted(text, call, count, |c| {
+        let whole = &c[0];
+        let replaced = literal.replace_all(whole, |l: &Captures| {
+            let raw = &l[0];
+            let bare = raw.trim_matches(['"', '\'']);
+            let lower = bare.to_ascii_lowercase();
+            let encoding = matches!(
+                lower.as_str(),
+                "utf-8"
+                    | "utf8"
+                    | "ascii"
+                    | "base64"
+                    | "hex"
+                    | "json"
+                    | "text"
+                    | "latin-1"
+                    | "binary"
+                    | "pem"
+            ) || lower.starts_with("sha")
+                || lower.starts_with("md5")
+                || lower.starts_with("blake")
+                || lower == "counter"
+                || lower == "issuer"
+                || lower == "interval";
+            if bare.is_empty()
+                || is_placeholder(bare)
+                || is_type_word(bare)
+                || encoding
+                || lower.contains("password")
+                || super::names::is_stand_in(bare)
+                || super::names::is_reference(bare)
+            {
+                return raw.to_string();
+            }
+            format!("{}{SECRET}{}", &raw[..1], &raw[raw.len() - 1..])
+        });
+        (replaced != whole).then(|| replaced.into_owned())
+    })
+}
+
 /// `password is x`, `invalid password 'x'`, `API key provided: x`, XML tags,
 /// credential tuples and the password flags of common clients.
 pub(super) fn credentials(text: &str, stats: &mut ScrubStats) -> String {
     let count = &mut stats.secrets;
+    let text = call_literals(text, count);
     let prose = regex!(concat!(
         r"(?i)\b(?P<key>password|passwd|passphrase|passcode|pwd|secret|credential",
         r"|api[ _\-]?key|access[ _\-]?key|private[ _\-]?key|token)s?",
@@ -175,9 +228,12 @@ pub(super) fn credentials(text: &str, stats: &mut ScrubStats) -> String {
         r"(?:[ \t]*:[ \t]*|[ \t]+))",
         r#"(?P<v>'[^'\n]*'|"[^"\n]*"|`[^`\n]*`|[^\s'"`,;(){}\[\]<>=]+)"#,
     ));
-    let text = replace_value(text, prose, count, SECRET, |c, value| {
+    let text = replace_value(&text, prose, count, SECRET, |c, value| {
         let lower = value.to_ascii_lowercase();
-        if NOT_A_VALUE.contains(&lower.as_str()) || is_type_word(value) {
+        if NOT_A_VALUE.contains(&lower.as_str())
+            || is_type_word(value)
+            || super::names::is_reference(value)
+        {
             return true;
         }
         // `Unexpected token 'export'` is a parser talking.
@@ -226,15 +282,33 @@ fn tuples(text: &str, count: &mut usize) -> String {
         .collect()
 }
 
-/// Long runs of letters and digits with no label and no known prefix.
+/// Keys with no label and no known prefix: long, with a digit, and not words.
 pub(super) fn bare_tokens(text: &str, stats: &mut ScrubStats) -> String {
-    let run = regex!(r"[A-Za-z0-9]{20,}");
-    replace_counted(text, run, &mut stats.secrets, |c| {
-        let s = c[0].as_bytes();
-        let digits = s.iter().filter(|b| b.is_ascii_digit()).count();
-        // `convertUint8ArrayToBase64String` is made of words; a key is not.
-        let words = regex!(r"[A-Z][a-z]{2,}").find_iter(&c[0]).count();
-        (digits >= 3 && s.len() - digits >= 4 && words < 2).then(|| SECRET.into())
+    let has = |token: &str, class: fn(&u8) -> bool| token.as_bytes().iter().any(class);
+    // With `_` and `-` as letters, a token needs both cases: this spares wheel
+    // tags and package names.
+    let mixed = regex!(r"[A-Za-z0-9_\-]{20,}");
+    let text = replace_counted(text, mixed, &mut stats.secrets, |c| {
+        (has(&c[0], u8::is_ascii_uppercase)
+            && has(&c[0], u8::is_ascii_lowercase)
+            && has(&c[0], u8::is_ascii_digit)
+            && !reads_as_words(&c[0])
+            && !is_mangled_symbol(&c[0]))
+        .then(|| SECRET.into())
+    });
+    // `_` is matched so that a mangled name is seen whole.
+    let run = regex!(r"_Z\w{18,}|[A-Za-z0-9]{20,}");
+    replace_counted(&text, run, &mut stats.secrets, |c| {
+        let token = &c[0];
+        let letters = token.bytes().filter(u8::is_ascii_alphabetic).count();
+        // Below the length of a digest, hex numbers a device or a build.
+        let number = token.bytes().all(|b| b.is_ascii_hexdigit());
+        (letters >= 4
+            && letters < token.len()
+            && !number
+            && !reads_as_words(token)
+            && !is_mangled_symbol(token))
+        .then(|| SECRET.into())
     })
 }
 

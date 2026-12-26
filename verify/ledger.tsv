@@ -1,0 +1,3 @@
+id	kind	property	covers	covers_hash	command	level	red	status	checked_at	commit	ran_hash
+waived-readme-md	waived	Static Markdown only; existing CLI supplies example outputs; executable content is checked at stage 5	README.md	b24d02e522068656				waived	2026-12-26T02:47:21Z	616acac	
+waived-100x-preview-html	waived	Ignored local static Markdown rendering for screenshots; no product behavior, JS, state or other logic	.100x/preview.html	7b6229370fbd59c2				waived	2026-12-26T02:49:49Z	616acac	

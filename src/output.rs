@@ -3,11 +3,14 @@
 use serde::Serialize;
 
 use crate::distill::{truncate_chars, ErrorSignature, Language};
-use crate::dossier::{Dossier, Evidence, LaneFailure, SignalStrength};
+use crate::dossier::{cited_links, Dossier, Evidence, LaneFailure, SignalStrength};
 use crate::scrub::{ScrubStats, Scrubber};
 use crate::search::SearchQuery;
 
 const NO_SIGNAL: &str = "No matching upstream issues, PRs, or releases found. Treat as a local code or configuration issue.";
+const NO_SIGNAL_BUT_CITED: &str = "The search found no matching upstream issues, PRs, or releases, but the error itself links to a page: read it before treating this as a local issue.";
+/// A user's own mistake often has an issue with the same message.
+const STRONG_MEANS: &str = "_A matching page exists. The cause can still be local: compare before changing code or versions._\n";
 const UNKNOWN_SIGNAL: &str = "Upstream status is unknown because one or more search lanes failed. Empty results from the remaining lanes do not rule out matching upstream issues, PRs, or releases.";
 
 /// What the offline half of the pipeline produced.
@@ -94,7 +97,26 @@ fn signal_line(dossier: &Dossier) -> String {
         "**Upstream Signal:** `{label}` ({hits} {kind} hit{} across {lanes} lane{})\n",
         if hits == 1 { "" } else { "s" },
         if lanes == 1 { "" } else { "s" },
-    )
+    ) + match dossier.signal_strength {
+        SignalStrength::Strong => STRONG_MEANS,
+        _ => "",
+    }
+}
+
+/// Links the error message contains that the evidence does not already list.
+fn cited_line(signature: &ErrorSignature, evidence: &[Evidence]) -> String {
+    let links: Vec<String> = cited_links(signature)
+        .into_iter()
+        .filter(|link| !evidence.iter().any(|e| e.cited && same_page(&e.url, link)))
+        .collect();
+    if links.is_empty() {
+        return String::new();
+    }
+    format!("**Linked in the error:** {}\n", links.join(", "))
+}
+
+fn same_page(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/').eq_ignore_ascii_case(b)
 }
 
 fn evidence_block(index: usize, evidence: &Evidence, quote: usize) -> String {
@@ -158,12 +180,14 @@ fn with_footer(body: &str, report: &Report, live_queries: usize) -> String {
     }
 }
 
-fn no_signal_note(dossier: &Dossier) -> Option<&'static str> {
+fn no_signal_note(dossier: &Dossier, cited: bool) -> Option<&'static str> {
     (dossier.signal_strength == SignalStrength::None).then_some({
-        if dossier.lane_failures.is_empty() {
-            NO_SIGNAL
-        } else {
+        if !dossier.lane_failures.is_empty() {
             UNKNOWN_SIGNAL
+        } else if cited {
+            NO_SIGNAL_BUT_CITED
+        } else {
+            NO_SIGNAL
         }
     })
 }
@@ -171,10 +195,13 @@ fn no_signal_note(dossier: &Dossier) -> Option<&'static str> {
 /// The Evidence Dossier. Over budget, quotes shrink first, then the lowest
 /// ranked evidence goes.
 pub fn markdown(report: &Report, dossier: &Dossier) -> String {
+    let cited = cited_links(&report.signature);
     let render = |items: usize, quote: usize| {
         let mut body = signal_line(dossier);
         body.push_str(&signature_lines(&report.signature));
-        if let Some(note) = no_signal_note(dossier) {
+        let shown = &dossier.evidence[..items.min(dossier.evidence.len())];
+        body.push_str(&cited_line(&report.signature, shown));
+        if let Some(note) = no_signal_note(dossier, !cited.is_empty()) {
             body.push_str(&format!("\n{note}\n"));
         } else if items > 0 {
             body.push_str("\n**Evidence Dossier:**\n");
@@ -225,6 +252,9 @@ struct DossierJson<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<&'a str>,
     signature: &'a ErrorSignature,
+    /// GitHub pages the error message links to, found or not.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    cited_links: &'a [String],
     evidence: &'a [Evidence],
     lane_failures: &'a [LaneFailure],
     short_circuited: bool,
@@ -238,14 +268,16 @@ struct DossierJson<'a> {
 pub fn json(report: &Report, dossier: &Dossier) -> String {
     let mut signature = report.signature.clone();
     let mut evidence = dossier.evidence.clone();
+    let cited = cited_links(&signature);
     let mut quote = 300;
     loop {
         let body = serde_json::to_string(&DossierJson {
             signal_strength: dossier.signal_strength,
             matching_hits: dossier.matching_hits,
             matching_lanes: dossier.matching_lanes,
-            note: no_signal_note(dossier),
+            note: no_signal_note(dossier, !cited.is_empty()),
             signature: &signature,
+            cited_links: &cited,
             evidence: &evidence,
             lane_failures: &dossier.lane_failures,
             short_circuited: dossier.short_circuited,
@@ -367,6 +399,14 @@ fn dry_run_body(report: &Report, field: usize, domains: bool) -> String {
         out.push_str(&format!(
             "- root cause: {}\n",
             code(&truncate_chars(root, field))
+        ));
+    }
+
+    let cited = cited_links(signature);
+    if !cited.is_empty() {
+        out.push_str(&format!(
+            "- linked in the error (not sent): {}\n",
+            cited.join(", ")
         ));
     }
 

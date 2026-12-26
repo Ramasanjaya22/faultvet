@@ -38,7 +38,7 @@ optional `run` wrapper creates a bounded failure log, described below:
 2. **ANSI normalization:** strips escape sequences and settles `\r` progress
    overwrites.
 3. **Local scrubbing:** replaces home and project paths, user names, private IPs,
-   internal host names, hex pointers, UUIDs, timestamps, process IDs, email
+   internal, cloud-bucket and app host names, hex pointers, UUIDs, timestamps, process IDs, email
    addresses and common secret formats (`Bearer`, `sk-`, `ghp_`, `exa_`, `AKIA`,
    credentials in URLs).
 4. **Signature distillation:** extracts the error code, a normalized headline and
@@ -80,6 +80,11 @@ errors, and no search data left on disk.
 
 ### Why evidence and not verdicts
 
+When the error message links to a GitHub issue, pull request, discussion or
+release, that page is listed first, or named on its own line if the search did
+not return it. The link is read locally and never sent. Links elsewhere in the
+log are ignored.
+
 faultvet does not declare a bug fixed upstream and does not prescribe upgrades.
 It reports a signal, source tiers (`[RELEASE]`, `[PR]`, `[ISSUE]`, `[DOCS]`,
 `[FORUM]`, `[PAGE]`), publication dates and short scrubbed quotes. The calling
@@ -87,7 +92,7 @@ model judges them against the local code.
 
 | Signal   | Meaning                                                                |
 | -------- | ---------------------------------------------------------------------- |
-| `STRONG` | A release, pull request or issue names the main package and matches the error code or message. With no package in the log, it must match both a specific code and the message. |
+| `STRONG` | A release, pull request or issue names the main package and matches the error code or message. With no package in the log, it must match both a specific code and the message. A page the error message itself links to also counts. It means "a matching page exists", not "the bug is upstream": user mistakes have such pages too. |
 | `WEAK`   | Related pages only.                                                    |
 | `NONE`   | No relevant hit, or a local-only short circuit. Debug locally. |
 
@@ -187,6 +192,13 @@ never overwrites an existing file. If that default path already exists, the
 next failure uses a fresh `.faultvet-last-N.log`; the diagnostic pointer prints
 the actual path. An explicit `--out` path must still be unused. Successful
 children create no log.
+
+Ctrl-C and `SIGTERM` stop the child, and the log is still saved. A second signal
+a second or more later stops waiting for a child that ignores the first.
+
+If the last 256 KB are a single line, as minified bundles can print, the first
+4 KB of that window and the word they end in are dropped, because the cut may
+have separated a secret from its label.
 
 Call `diagnose_error` with the `stderr_file` printed by `run` and your `cwd`
 (relative file paths resolve inside `cwd`), or inspect the file with the CLI:
@@ -299,6 +311,25 @@ Parts of a path are kept in two cases: what follows `node_modules/` or
 `site-packages/`, and the file name of a platform build such as
 `../pkg.linux-x64-gnu.node` when the dependency `pkg` failed to require it.
 
+## What counts as a secret
+
+In this order:
+
+1. **An issued key.** About 240 prefixes such as `glpat-`, `hvs.` and `xoxb-`,
+   each with a minimum length. The whole key goes, prefix included.
+2. **A named value.** The field name is read word by word, and its last word
+   decides: `db_password` holds one, `max_tokens` and `secretName` do not.
+   `cfg['password']`, `setPassword("…")`, `ROTP::TOTP.new('…')`, escaped JSON
+   strings and the literal arguments of a credential field's call are read the
+   same way. `${VAR}`, `****`, template placeholders and printed object
+   addresses are left alone.
+3. **An unlabelled random string** of 20 characters or more, unless at least
+   half of it reads as words. This keeps long identifiers searchable.
+
+The design of steps 1 and 2 follows
+[skyhook-io/redact](https://github.com/skyhook-io/redact) (Apache-2.0). No code
+was copied. For plain secret redaction that tool is the more precise one.
+
 ## What still gets through
 
 Scrubbing cannot know which words are confidential. Run a dry run on a log you
@@ -342,6 +373,28 @@ bun bench/ab-4lane.ts --replay bench/results/2026-12-24T06-45-48-776Z --save ben
 bun bench/measure-gates.ts
 bun bench/ab-test.ts --replay bench/results/2026-12-24T06-45-48-776Z             # rescore saved responses
 ```
+
+### Real-label scrubber check (Samsung CredData)
+
+To measure the secret scrubber against human labels rather than synthetic cases,
+we used [Samsung CredData](https://github.com/Samsung/CredData) (Apache-2.0).
+The split is by repository hash before any tool is run: 156 dev repositories
+and 173 test repositories, with duplicates and short values removed. The locked
+score is `100 × hidden(T)/|T| − 100 × damaged(F)/|F|`: a true secret must lose
+its labelled value (and every 8-character fragment of a multi-line value), and
+a benign value must keep every occurrence. Final test was scored once, after
+the scrubber was selected on dev.
+
+| dataset | tool | score | hidden T | damaged F |
+|---|---|---:|---:|---:|
+| dev (3386 cases) | skyhook-io/redact | 57.11 | 71.5% | 14.4% |
+| dev | faultvet | **61.44** | 88.7% | 27.3% |
+| test (3329 cases) | skyhook-io/redact | 58.63 | 77.7% | 19.1% |
+| test | faultvet | **59.71** | 90.1% | 30.4% |
+
+Faultvet hides more real secrets than skyhook, but still damages more benign
+values; local paths, timestamps, UUIDs and broad PII rules account for part of
+that gap because CredData labels them benign rather than secret.
 
 The optional live mode of `bench/ab-test.ts` makes at most 96 searches and
 requires a separately authorized `EXA_API_KEY`.

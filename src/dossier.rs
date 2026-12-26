@@ -14,6 +14,7 @@ use crate::scrub::Scrubber;
 use crate::search::{without_placeholders, Lane, LaneResult, SearchHit};
 
 pub const MAX_EVIDENCE: usize = 5;
+const MAX_CITED: usize = 3;
 const MAX_TITLE_CHARS: usize = 120;
 const MAX_HIGHLIGHT_CHARS: usize = 300;
 const MAX_HIGHLIGHTS: usize = 2;
@@ -83,6 +84,8 @@ pub struct Evidence {
     pub scrubbed_highlights: Vec<String>,
     /// Names both the primary package and the error.
     pub direct: bool,
+    /// The error message itself links to this page.
+    pub cited: bool,
     /// The explicit package/code/message overlap rules, before tiering.
     #[serde(skip)]
     pub strict_match: bool,
@@ -170,13 +173,17 @@ pub fn build(signature: &ErrorSignature, results: Vec<LaneResult>, scrubber: &Sc
     }
 
     let terms = Terms::of(signature);
+    let cited = cited_links(signature);
     let mut evidence: Vec<Evidence> = merged
         .into_iter()
-        .filter_map(|(_, url, hit, lanes)| {
+        .filter_map(|(key, url, hit, lanes)| {
             let highlights = clean_highlights(&hit.highlights, scrubber);
             let title = clean_text(&hit.title, scrubber, MAX_TITLE_CHARS);
             let found = terms.find(&url, &title, &highlights);
-            if !found.relevant {
+            let cited = cited
+                .iter()
+                .any(|link| web_url(link).is_some_and(|link| canonical_url(&link) == key));
+            if !found.relevant && !cited {
                 return None;
             }
             let address = display_url(&url);
@@ -192,7 +199,8 @@ pub fn build(signature: &ErrorSignature, results: Vec<LaneResult>, scrubber: &Sc
                 matched_terms: found.matched,
                 scrubbed_highlights: highlights,
                 direct: found.direct,
-                strict_match: found.strong_match,
+                cited,
+                strict_match: found.strong_match || cited,
                 semver_delta: release_delta(signature, &address),
                 lanes,
             })
@@ -202,6 +210,7 @@ pub fn build(signature: &ErrorSignature, results: Vec<LaneResult>, scrubber: &Sc
     // Stable, so ties keep the provider's ranking.
     evidence.sort_by_key(|e| {
         (
+            !e.cited,
             !e.direct,
             e.tier,
             Reverse(e.matched_terms.len()),
@@ -242,6 +251,30 @@ pub fn build(signature: &ErrorSignature, results: Vec<LaneResult>, scrubber: &Sc
         lanes_executed: results_lanes,
         ..Dossier::default()
     }
+}
+
+/// GitHub issues, pull requests, discussions and releases that the error message
+/// links to, such as npm's own bug report in a rollup failure. Links elsewhere in
+/// a log are not evidence: in real logs they are source comments and changelogs.
+/// They stay local; queries are built without URLs.
+pub fn cited_links(signature: &ErrorSignature) -> Vec<String> {
+    static LINK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"https://github\.com/[\w.\-]+/[\w.\-]+/",
+            r"(?:(?:issues|pull|discussions)/\d+|releases/tag/[\w.@+\-]*\w)",
+        ))
+        .expect("link regex")
+    });
+    let mut links: Vec<String> = Vec::new();
+    for text in std::iter::once(&signature.core_message).chain(&signature.root_cause) {
+        for link in LINK.find_iter(text) {
+            if !links.iter().any(|known| known == link.as_str()) {
+                links.push(link.as_str().to_string());
+            }
+        }
+    }
+    links.truncate(MAX_CITED);
+    links
 }
 
 /// Only web addresses become links, and never with credentials in them.

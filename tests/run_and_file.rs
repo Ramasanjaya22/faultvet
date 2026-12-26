@@ -372,3 +372,141 @@ fn save_accepts_non_utf8_log_bytes_as_bytes() {
     run::save(path, b"partial \xff\n").unwrap();
     assert_eq!(std::fs::read(path).unwrap(), b"partial \xff\n");
 }
+
+/// Starts `run` on a script that prints a line and then keeps going, sends
+/// `signal` once the line is out, and returns the exit code and the log.
+#[cfg(unix)]
+fn interrupt(label: &str, script: &str, signal: &str, whole_group: bool) -> (Option<i32>, String) {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::CommandExt;
+
+    let dir = TempDir::new(label);
+    let out = dir.join("signal.log");
+    let mut wrapper = Command::new(env!("CARGO_BIN_EXE_faultvet"))
+        .args([
+            "run",
+            "--out",
+            out.to_str().unwrap(),
+            "--",
+            "sh",
+            "-c",
+            script,
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let mut stderr = BufReader::new(wrapper.stderr.take().unwrap());
+    stderr.read_line(&mut line).unwrap();
+    let target = format!("{}{}", if whole_group { "-" } else { "" }, wrapper.id());
+    assert!(Command::new("kill")
+        .args(["-s", signal, "--", &target])
+        .status()
+        .unwrap()
+        .success());
+    let code = wrapper.wait().unwrap().code();
+    (code, std::fs::read_to_string(&out).unwrap_or_default())
+}
+
+#[cfg(unix)]
+#[test]
+fn an_interrupted_run_still_saves_its_log() {
+    let script = "echo 'Error: useful' >&2; exec sleep 20";
+    for (signal, group, code) in [
+        ("INT", true, 130),
+        ("TERM", true, 143),
+        ("INT", false, 130),
+        ("TERM", false, 143),
+    ] {
+        let started = std::time::Instant::now();
+        let (exit, log) = interrupt("interrupt", script, signal, group);
+        assert_eq!(exit, Some(code), "{signal} group={group}");
+        assert_eq!(log, "Error: useful\n", "{signal} group={group}");
+        // The child was stopped too, not waited out.
+        assert!(started.elapsed().as_secs() < 10, "{signal} group={group}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_background_process_cannot_hold_an_interrupted_run() {
+    let started = std::time::Instant::now();
+    let script = "sleep 20 & echo 'Error: useful' >&2; wait";
+    let (exit, log) = interrupt("held-pipe", script, "TERM", false);
+    assert_eq!(exit, Some(143));
+    assert_eq!(log, "Error: useful\n");
+    assert!(started.elapsed().as_secs() < 10);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_child_that_handles_the_signal_keeps_its_own_exit_code() {
+    let script = "trap 'echo cleaned >&2; exit 7' TERM; echo 'Error: useful' >&2; while :; do sleep 0.05; done";
+    let (exit, log) = interrupt("trap", script, "TERM", false);
+    assert_eq!(exit, Some(7));
+    assert_eq!(log, "Error: useful\ncleaned\n");
+}
+
+#[test]
+fn one_line_longer_than_the_window_keeps_its_end() {
+    let dir = TempDir::new("one-line");
+    let secret = "A9k2mQ7vX4pL8sR5nT6wY1zB".repeat(12_000);
+    for (name, end) in [("bare", ""), ("newline", "\n")] {
+        let input = format!("db_password={secret}.PRIVATETAIL TypeError: boom{end}");
+        let expected = format!("TypeError: boom{end}");
+        assert_eq!(
+            capture::tail_str(&input, capture::MAX_INPUT_BYTES),
+            expected
+        );
+        let path = dir.join(name);
+        std::fs::write(&path, &input).unwrap();
+        assert_eq!(capture::capture_file_tail(&path).unwrap(), expected);
+
+        let out = dir.join(&format!("{name}.log"));
+        let script = "import sys; sys.stderr.write(open(sys.argv[1]).read()); sys.exit(3)";
+        let output = invoke(&[
+            "run",
+            "--out",
+            out.to_str().unwrap(),
+            "--",
+            "python3",
+            "-c",
+            script,
+            path.to_str().unwrap(),
+        ]);
+        assert_eq!(output.status.code(), Some(3));
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), expected);
+    }
+}
+
+#[test]
+fn a_cut_just_before_a_spaced_value_drops_the_value_too() {
+    // The window opens inside `password`, so the label is gone.
+    let rest = " hunter2-orphan ";
+    let filler = "word ".repeat(capture::MAX_INPUT_BYTES / 5);
+    let filler = &filler[..capture::MAX_INPUT_BYTES - rest.len() - 4];
+    let input = format!("{}password{rest}{filler}", "x".repeat(5000));
+    let tail = capture::tail_str(&input, capture::MAX_INPUT_BYTES);
+    assert!(!tail.is_empty() && !tail.contains("hunter2"));
+}
+
+#[test]
+fn an_unbroken_run_is_not_reported_as_no_output() {
+    let dir = TempDir::new("unbroken");
+    let out = dir.join("x.log");
+    let script = "import sys; sys.stderr.write('a' * 400000); sys.exit(3)";
+    let output = invoke(&[
+        "run",
+        "--out",
+        out.to_str().unwrap(),
+        "--",
+        "python3",
+        "-c",
+        script,
+    ]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("one unbroken run"), "no reason given");
+    assert!(!out.exists());
+}

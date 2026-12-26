@@ -378,3 +378,34 @@ fn sendgrid_keys_are_redacted() {
     assert!(!scrubbed.contains("aB3_"), "{scrubbed}");
     assert!(!scrubbed.contains("cD4-"), "{scrubbed}");
 }
+
+/// Shapes from public issue reports that used to give a wrong headline.
+mod reported_logs {
+    use faultvet::distill::distill;
+
+    fn headline(log: &str) -> String {
+        distill(log, None, None).core_message
+    }
+
+    #[test]
+    fn esbuilds_error_count_is_followed_by_the_error() {
+        let log = "Error: Transform failed with 1 error:\n<LOCAL_PATH>:29:0: ERROR: Expected \">\" but found \"const\"\n    at failure (/x/node_modules/esbuild/lib/main.js:1649:15)\n";
+        assert_eq!(
+            headline(log),
+            "Transform failed with 1 error: Expected \">\" but found \"const\""
+        );
+    }
+
+    #[test]
+    fn a_setting_named_after_errors_is_not_the_error() {
+        let log = "  vite:config   dynamicImport: { warnOnError: true }\nbuild failed: chunk missing\n    at x (/x/node_modules/vite/a.js:1:1)\n";
+        assert_eq!(headline(log), "build failed: chunk missing");
+    }
+
+    #[test]
+    fn an_escaped_require_stack_is_not_part_of_the_message() {
+        let log = r"Error: Cannot find module 'left-pad'\nRequire stack:\n- <LOCAL_PATH>\n    at x (/x/node_modules/y/a.js:1:1)";
+        assert_eq!(headline(log), "Cannot find module 'left-pad'");
+        assert_eq!(headline("Error: Cannot find module 'a-pkg' from main\n    at x (/x/node_modules/y/a.js:1:1)\n"), "Cannot find module 'a-pkg' from main");
+    }
+}

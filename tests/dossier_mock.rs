@@ -968,3 +968,74 @@ async fn a_shared_failure_is_two_lines_with_a_way_out() {
     assert!(error.starts_with("Exa did not answer in time"), "{error}");
     assert_eq!(error.lines().count(), 2, "{error}");
 }
+
+const ROLLUP: &str = "Error: Cannot find module @rollup/rollup-linux-x64-gnu. npm has a bug related to optional dependencies (https://github.com/npm/cli/issues/4828). Please try `npm i` again.\n    at requireWithFriendlyError (/x/node_modules/rollup/dist/native.js:63:9)\n";
+
+fn rollup_report(log: &str) -> Report {
+    let request = Request {
+        stderr: log.to_string(),
+        ..Request::default()
+    };
+    pipeline::prepare(&request, Scrubber::new()).unwrap()
+}
+
+#[tokio::test]
+async fn a_page_the_error_links_to_comes_first() {
+    let report = rollup_report(ROLLUP);
+    // Its text never names rollup, so the usual rules would drop it.
+    let linked = hit(
+        "https://github.com/npm/cli/issues/4828/",
+        "[BUG] Platform-specific packages not included in package-lock.json",
+        "Current behaviour",
+    );
+    let other = hit(
+        "https://github.com/rollup/rollup/issues/5194",
+        "rollup: npm has a bug related to optional dependencies, please try again",
+        "Cannot find module @rollup/rollup-linux-x64-gnu",
+    );
+    let mock = Mock::hits(vec![other, linked], vec![], vec![]);
+    let dossier = pipeline::investigate(&report, &mock, LONG).await.unwrap();
+    assert!(dossier.evidence[0].cited);
+    assert!(dossier.evidence[0].url.contains("npm/cli/issues/4828"));
+    assert!(!dossier.evidence[1].cited);
+    let text = output::markdown(&report, &dossier);
+    assert!(!text.contains("Linked in the error"), "{text}");
+    for query in mock.seen.lock().unwrap().iter() {
+        assert!(!query.query.contains("4828"), "{}", query.query);
+    }
+}
+
+#[tokio::test]
+async fn a_linked_page_the_search_missed_is_still_named() {
+    let report = rollup_report(ROLLUP);
+    let mock = Mock::hits(vec![], vec![], vec![]);
+    let dossier = pipeline::investigate(&report, &mock, LONG).await.unwrap();
+    assert_eq!(dossier.signal_strength, SignalStrength::None);
+    let text = output::markdown(&report, &dossier);
+    let line = "**Linked in the error:** https://github.com/npm/cli/issues/4828\n";
+    assert!(text.contains(line), "{text}");
+    assert!(!text.contains("Treat as a local code"), "{text}");
+    let body: Value = serde_json::from_str(&output::json(&report, &dossier)).unwrap();
+    assert_eq!(
+        body["cited_links"],
+        json!(["https://github.com/npm/cli/issues/4828"])
+    );
+    assert!(output::dry_run_markdown(&report).contains("not sent"));
+}
+
+#[test]
+fn links_outside_the_error_message_are_not_cited() {
+    // All four real logs with such links were of these kinds.
+    let log = "- https://github.com/astral-sh/uv/issues/24213\n    return old[new]  # https://github.com/data-apis/array-api-compat/issues/485\nTypeError: x is not a function\n    at f (/x/node_modules/zod/i.js:1:1)\n";
+    assert!(dossier::cited_links(&rollup_report(log).signature).is_empty());
+}
+
+#[tokio::test]
+async fn a_strong_signal_says_the_cause_can_be_local() {
+    let report = report(1200);
+    let url = "https://github.com/colinhacks/zod/issues/1";
+    let mock = Mock::hits(vec![direct(url)], vec![], vec![]);
+    let dossier = pipeline::investigate(&report, &mock, LONG).await.unwrap();
+    assert_eq!(dossier.signal_strength, SignalStrength::Strong);
+    assert!(output::markdown(&report, &dossier).contains("The cause can still be local"));
+}

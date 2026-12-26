@@ -1,5 +1,7 @@
 //! Execute one child directly, forward both output streams, and retain a
 //! bounded tail. No shell is involved, even when arguments look like shell code.
+//!
+//! Ctrl-C and SIGTERM end the child, not the wrapper: it stays to save the log.
 
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
@@ -7,9 +9,25 @@ use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-use crate::capture::MAX_INPUT_BYTES;
+use crate::capture::{partial_line_end, MAX_INPUT_BYTES};
+
+/// How often to look whether the child has exited.
+const POLL: Duration = Duration::from_millis(20);
+/// After a signal: how long a background process may hold the pipes open.
+const DRAIN_GRACE: Duration = Duration::from_millis(500);
+/// A signal this long after the first one means "stop waiting". Sooner, it is
+/// the same request delivered twice, as `timeout` does.
+const REPEAT_AFTER: Duration = Duration::from_secs(1);
+
+/// Never `eprintln!`: it panics when the terminal pipe is already closed.
+fn note(message: std::fmt::Arguments<'_>) {
+    let _ = writeln!(std::io::stderr(), "{message}");
+}
 
 #[derive(Debug, Default)]
 pub struct Tail {
@@ -36,6 +54,16 @@ impl Tail {
     pub fn total(&self) -> usize {
         self.total
     }
+
+    /// The bytes without what the cut left of a line. Matches file capture: a
+    /// cut cannot preserve a secret's orphaned tail.
+    fn usable(&self) -> Vec<u8> {
+        let mut bytes = self.bytes();
+        if self.total > bytes.len() {
+            bytes.drain(..partial_line_end(&bytes));
+        }
+        bytes
+    }
 }
 
 pub fn run(
@@ -49,41 +77,72 @@ pub fn run(
         return 2;
     };
     match spawn_and_tee(program, args, dir, env) {
-        Ok((status, stderr, stdout)) => {
-            let code = child_code(status);
-            if code != 0 {
-                let out = if out == Path::new(".faultvet-last.log") {
-                    fresh_default_log(out)
-                } else {
-                    out.to_path_buf()
-                };
-                let chosen = if stderr.is_empty() { stdout } else { stderr };
-                match crate::capture::capture_tail(&chosen) {
-                    text if text.is_empty() => {
-                        eprintln!("faultvet: child failed without output; no log written");
-                    }
-                    text => {
-                        if let Err(error) = save(&out, text.as_bytes()) {
-                            eprintln!(
-                                "faultvet: could not save log (child exit status unchanged): {error}"
-                            );
-                        } else {
-                            eprintln!(
-                                "[faultvet] Saved failure log tail to {}. Pass stderr_file=\"{}\" to diagnose_error.",
-                                out.display(),
-                                out.display()
-                            );
-                        }
-                    }
-                }
+        Ok(ended) => {
+            if ended.code != 0 {
+                save_failure(out, &ended);
             }
-            code
+            ended.code
         }
         Err(error) => {
-            eprintln!("faultvet: cannot start {program:?}: {error}");
+            note(format_args!("faultvet: cannot start {program:?}: {error}"));
             127
         }
     }
+}
+
+fn save_failure(out: &Path, ended: &Ended) {
+    let chosen = if ended.stderr.total() == 0 {
+        &ended.stdout
+    } else {
+        &ended.stderr
+    };
+    if chosen.total() == 0 {
+        return note(format_args!(
+            "faultvet: child failed without output; no log written"
+        ));
+    }
+    let text = crate::capture::capture_tail(&chosen.usable());
+    if text.is_empty() {
+        return note(format_args!(
+            "faultvet: the last 256 KB of output are one unbroken run of text; no log written"
+        ));
+    }
+    let out = if out == Path::new(".faultvet-last.log") {
+        fresh_default_log(out)
+    } else {
+        out.to_path_buf()
+    };
+    match save(&out, text.as_bytes()) {
+        Err(error) => note(format_args!(
+            "faultvet: could not save log (child exit status unchanged): {error}"
+        )),
+        Ok(()) => note(format_args!(
+            "[faultvet] Saved failure log tail to {}. Pass stderr_file=\"{}\" to diagnose_error.",
+            out.display(),
+            out.display()
+        )),
+    }
+}
+
+/// How the child ended and what it printed.
+struct Ended {
+    code: i32,
+    stderr: Tail,
+    stdout: Tail,
+}
+
+enum Event {
+    /// One of the two output streams closed.
+    Closed,
+    Signal(Interrupt),
+}
+
+/// A signal that asked the wrapper to stop.
+struct Interrupt {
+    number: i32,
+    /// Sent by a process. The terminal sends Ctrl-C to the child as well, and
+    /// a second one makes many tools quit without cleaning up.
+    forward: bool,
 }
 
 fn spawn_and_tee(
@@ -91,7 +150,7 @@ fn spawn_and_tee(
     args: &[OsString],
     dir: Option<&Path>,
     env: Vec<(OsString, OsString)>,
-) -> std::io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+) -> std::io::Result<Ended> {
     let mut command = Command::new(program);
     command
         .args(args)
@@ -105,43 +164,132 @@ fn spawn_and_tee(
         command.env(name, value);
     }
     let mut child = command.spawn()?;
-    let mut child_out = child.stdout.take().expect("stdout was piped");
-    let mut child_err = child.stderr.take().expect("stderr was piped");
+    let child_out = child.stdout.take().expect("stdout was piped");
+    let child_err = child.stderr.take().expect("stderr was piped");
+    let (events, inbox) = channel();
+    // After the spawn, so the child inherits the caller's signal settings.
+    #[cfg(unix)]
+    watch_signals(events.clone());
     // Drain concurrently: two full pipes otherwise deadlock the child.
-    let stdout = std::thread::spawn(move || tee(&mut child_out, std::io::stdout()));
-    let stderr = std::thread::spawn(move || tee(&mut child_err, std::io::stderr()));
-    let status = child.wait()?;
-    let stderr = stderr.join().unwrap_or_default();
-    let stdout = stdout.join().unwrap_or_default();
-    Ok((status, stderr, stdout))
-}
+    let stdout = tee(child_out, std::io::stdout(), events.clone());
+    let stderr = tee(child_err, std::io::stderr(), events);
 
-fn tee<R: Read, W: Write>(input: &mut R, mut sink: W) -> Vec<u8> {
-    let mut tail = Tail::default();
-    let mut buffer = [0; 32 * 1024];
+    let mut status: Option<ExitStatus> = None;
+    let mut open = 2;
+    // The first signal, and since when only its grace period is left.
+    let mut interrupted: Option<(i32, Instant)> = None;
+    let mut grace_from: Option<Instant> = None;
     loop {
-        match input.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => {
-                // A closed terminal pipe must not kill the monitored child.
-                let _ = sink.write_all(&buffer[..n]);
-                let _ = sink.flush();
-                tail.push(&buffer[..n]);
+        if status.is_none() {
+            status = child.try_wait()?;
+        }
+        if status.is_some() {
+            if open == 0 {
+                break;
             }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => break,
+            if interrupted.is_some()
+                && grace_from.get_or_insert_with(Instant::now).elapsed() >= DRAIN_GRACE
+            {
+                break;
+            }
+        }
+        match inbox.recv_timeout(POLL) {
+            Ok(Event::Closed) => open -= 1,
+            Ok(Event::Signal(signal)) => {
+                if interrupted.is_some_and(|(_, at)| at.elapsed() >= REPEAT_AFTER) {
+                    break;
+                }
+                interrupted.get_or_insert((signal.number, Instant::now()));
+                if signal.forward && status.is_none() {
+                    forward(&child, signal.number);
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => std::thread::sleep(POLL),
         }
     }
-    let mut bytes = tail.bytes();
-    if tail.total() > bytes.len() {
-        // Match file capture: a cut cannot preserve a secret's orphaned tail.
-        let cut = bytes
-            .iter()
-            .position(|&b| b == b'\n')
-            .map_or(bytes.len(), |i| i + 1);
-        bytes.drain(..cut);
+    let code = match (status, interrupted) {
+        (Some(status), _) => child_code(status),
+        (None, Some((number, _))) => 128 + number,
+        (None, None) => 127,
+    };
+    let take = |tail: Arc<Mutex<Tail>>| {
+        std::mem::take(&mut *tail.lock().unwrap_or_else(PoisonError::into_inner))
+    };
+    Ok(Ended {
+        code,
+        stderr: take(stderr),
+        stdout: take(stdout),
+    })
+}
+
+/// Reports SIGINT and SIGTERM instead of letting them end this process.
+#[cfg(unix)]
+fn watch_signals(events: Sender<Event>) {
+    use signal_hook::consts::{SIGINT, SIGTERM};
+    use signal_hook::iterator::{exfiltrator::origin::WithOrigin, SignalsInfo};
+
+    // Without handlers a signal ends the wrapper, as it would any program.
+    let Ok(mut signals) = SignalsInfo::<WithOrigin>::new([SIGINT, SIGTERM]) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        for origin in signals.forever() {
+            let signal = Interrupt {
+                number: origin.signal,
+                forward: origin.process.is_some(),
+            };
+            if events.send(Event::Signal(signal)).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+/// The child has not been reaped yet, so its process ID is still its own.
+#[cfg(unix)]
+fn forward(child: &Child, number: i32) {
+    use nix::sys::signal::{kill, Signal};
+
+    if let (Ok(pid), Ok(signal)) = (i32::try_from(child.id()), Signal::try_from(number)) {
+        let _ = kill(nix::unistd::Pid::from_raw(pid), signal);
     }
-    bytes
+}
+
+#[cfg(not(unix))]
+fn forward(_: &Child, _: i32) {}
+
+/// Copies `input` to `sink` on its own thread. The tail is shared, so it can be
+/// read while a background process still holds the pipe open.
+fn tee<R, W>(mut input: R, mut sink: W, events: Sender<Event>) -> Arc<Mutex<Tail>>
+where
+    R: Read + Send + 'static,
+    W: Write + Send + 'static,
+{
+    let tail = Arc::new(Mutex::new(Tail::default()));
+    let shared = Arc::clone(&tail);
+    std::thread::spawn(move || {
+        let mut buffer = [0; 32 * 1024];
+        loop {
+            match input.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => {
+                    // Kept first: a blocked terminal must not hold back the log.
+                    shared
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(&buffer[..n]);
+                    // A closed terminal pipe must not kill the monitored child.
+                    let _ = sink.write_all(&buffer[..n]);
+                    let _ = sink.flush();
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        let _ = events.send(Event::Closed);
+    });
+    tail
 }
 
 #[cfg(unix)]

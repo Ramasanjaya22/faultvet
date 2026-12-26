@@ -1,7 +1,8 @@
 //! Bounded, tail-preserving input capture.
 //!
 //! When input is cut, the partial first line is discarded: a secret or path
-//! sliced in half would lose the prefix the scrubber recognises it by.
+//! sliced in half would lose the prefix the scrubber recognises it by. If that
+//! line is all there is, only its start is discarded; see [`partial_line_end`].
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::{fs, path::Path};
@@ -119,9 +120,30 @@ fn slice_tail(input: &str, cap: usize) -> &str {
     &input[start..]
 }
 
-/// Fails closed: a cut input without any line break yields nothing.
+/// Longer than any credential that might straddle the cut, with its label: an
+/// RSA-4096 private key in PEM is about 3.2 KB.
+const CUT_MARGIN: usize = 4 * 1024;
+
 fn drop_partial_line(tail: &str) -> &str {
-    tail.find('\n').map_or("", |i| &tail[i + 1..])
+    // The offset follows an ASCII byte, so it is a character boundary.
+    &tail[partial_line_end(tail.as_bytes())..]
+}
+
+/// Where the usable text of a cut input starts: after its partial first line.
+///
+/// A minified bundle can print one line longer than the whole window. Then the
+/// first [`CUT_MARGIN`] bytes and the word they end in are dropped instead.
+/// Fails closed: without a space after the margin, nothing is usable.
+pub(crate) fn partial_line_end(tail: &[u8]) -> usize {
+    if let Some(i) = tail.iter().position(|&b| b == b'\n') {
+        if !tail[i + 1..].trim_ascii().is_empty() {
+            return i + 1;
+        }
+    }
+    tail.iter()
+        .skip(CUT_MARGIN)
+        .position(u8::is_ascii_whitespace)
+        .map_or(tail.len(), |i| CUT_MARGIN + i + 1)
 }
 
 #[derive(Clone, Copy)]

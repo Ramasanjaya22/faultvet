@@ -46,6 +46,26 @@ const DISTRIBUTIONS: &[(&str, &str)] = &[
     ("_pytest", "pytest"),
 ];
 
+const LAUNCHER_ERRORS: &[&str] = &["ChildFailedError", "CalledProcessError"];
+
+/// Lines without what a log viewer put before each of them, such as `web-1  | `:
+/// whatever stands before the traceback header.
+fn without_log_prefix(log: &str) -> Vec<&str> {
+    let prefix = log
+        .lines()
+        .find_map(|l| l.split_once(TRACEBACK))
+        .map_or("", |(before, _)| before.trim_end());
+    if !prefix.ends_with(['|', ']']) {
+        return log.lines().collect();
+    }
+    log.lines()
+        .map(|line| match line.strip_prefix(prefix) {
+            Some(rest) => rest.strip_prefix(' ').unwrap_or(rest),
+            None => line,
+        })
+        .collect()
+}
+
 /// One exception, with the lines that led to it.
 struct Exception<'a> {
     /// Last path segment: `ValidationError`.
@@ -83,9 +103,14 @@ impl LogDistiller for PythonDistiller {
             gutter.replace_all(log, "").into_owned()
         });
         let log = flat.as_deref().unwrap_or(log);
-        let lines: Vec<&str> = log.lines().collect();
+        let lines = without_log_prefix(log);
         let exceptions = exceptions(&lines);
-        let Some(last) = exceptions.last() else {
+        // A launcher only reports that its child failed; the child's own
+        // traceback, printed earlier, is the error.
+        let own = exceptions
+            .iter()
+            .rfind(|e| !LAUNCHER_ERRORS.contains(&e.class.as_str()));
+        let Some(last) = own.or(exceptions.last()) else {
             return Distilled {
                 message: last_error_line(&lines),
                 runtime: Some("python".into()),
@@ -204,6 +229,7 @@ fn exceptions<'a>(lines: &[&'a str]) -> Vec<Exception<'a>> {
         if let Some(exception) = lines
             .get(end)
             .and_then(|_| parse(lines, end, lines[start..end].to_vec()))
+            .or_else(|| cut_off(lines, &lines[start..end]))
         {
             found.push(exception);
         }
@@ -223,6 +249,27 @@ fn exceptions<'a>(lines: &[&'a str]) -> Vec<Exception<'a>> {
         found.extend(parse(lines, at, frames));
     }
     found
+}
+
+/// A traceback copied without its last line still shows the `raise`. Poetry and
+/// other cleo programs print the message above it, under `[RuntimeError]`.
+fn cut_off<'a>(lines: &[&'a str], frames: &[&'a str]) -> Option<Exception<'a>> {
+    let raise = frames.iter().rfind(|l| !l.trim().is_empty())?;
+    let class = regex!(r"^\s+raise (?:\w+\.)*([A-Z]\w*)\(").captures(raise)?[1].to_string();
+    let boxed = format!("[{class}]");
+    let message = lines
+        .iter()
+        .skip_while(|l| l.trim() != boxed)
+        .skip(1)
+        .map(|l| l.trim())
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .to_string();
+    Some(Exception {
+        class,
+        message,
+        frames: frames.to_vec(),
+    })
 }
 
 /// Parses the exception line at `at`, pulling in detail from the lines below.
@@ -272,7 +319,9 @@ pub(crate) fn without_input_values(message: &str) -> String {
 
 fn site_package(line: &str) -> Option<String> {
     let caps = regex!(r"(?:site|dist)-packages/([A-Za-z0-9_][\w\-]*)").captures(line)?;
-    Some(caps[1].to_string())
+    // An egg is a directory named after its version: `Sphinx-1.2.2-py2.7.egg`.
+    let name = regex!(r"-\d.*$").replace(&caps[1], "");
+    Some(name.into_owned())
 }
 
 /// Modules the message itself names.

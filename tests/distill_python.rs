@@ -221,3 +221,44 @@ fn exception_group_gutters_are_not_part_of_the_error() {
     assert_signature(&s, "ValueError", "inner boom", &["httpx"]);
     assert!(!s.core_message.contains('|'), "{s:?}");
 }
+
+/// Shapes from public issue reports that used to give a wrong headline.
+mod reported_logs {
+    use faultvet::distill::{distill, ErrorSignature};
+
+    fn read(log: &str) -> ErrorSignature {
+        distill(log, None, None)
+    }
+
+    #[test]
+    fn an_egg_directory_is_the_package_without_its_version() {
+        let found = read("Traceback (most recent call last):\n  File \"/x/site-packages/Sphinx-1.2.2-py2.7.egg/sphinx/environment.py\", line 1, in resolve\nAttributeError: 'NoneType' object has no attribute 'children'\n");
+        assert_eq!(found.upstream_targets[0].name, "Sphinx");
+    }
+
+    #[test]
+    fn a_traceback_cut_before_its_last_line_uses_the_raise() {
+        let found = read("[RuntimeError]\nThe current Python version is not supported\n\nTraceback (most recent call last):\n  File \"/x/site-packages/poetry/console/config.py\", line 84, in set_env\n    raise RuntimeError(\n");
+        assert_eq!(
+            found.core_message,
+            "RuntimeError: The current Python version is not supported"
+        );
+        assert_eq!(found.upstream_targets[0].name, "poetry");
+    }
+
+    #[test]
+    fn a_log_viewer_prefix_does_not_hide_the_exception() {
+        let found = read("web-1  | Traceback (most recent call last):\nweb-1  |   File \"/x/site-packages/channels/routing.py\", line 1, in route\nweb-1  |     await task\nweb-1  | TypeError: an awaitable is required\n# a comment about the error\n");
+        assert_eq!(found.core_message, "TypeError: an awaitable is required");
+        assert_eq!(found.upstream_targets[0].name, "channels");
+    }
+
+    #[test]
+    fn a_launcher_error_gives_way_to_the_childs_own() {
+        let log = "Traceback (most recent call last):\n  File \"/x/site-packages/torch/amp/grad_scaler.py\", line 1, in unscale\nValueError: Attempting to unscale FP16 gradients.\nTraceback (most recent call last):\n  File \"/x/site-packages/torch/distributed/run.py\", line 1, in run\ntorch.distributed.elastic.multiprocessing.errors.ChildFailedError:\n";
+        assert_eq!(
+            read(log).core_message,
+            "ValueError: Attempting to unscale FP16 gradients."
+        );
+    }
+}

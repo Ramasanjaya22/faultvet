@@ -19,7 +19,8 @@ Use it when a JS/TS (Node, Bun, TypeScript, Vite, Next.js, esbuild) or Python (`
 - Never manually redact or paraphrase first: the tool strips ANSI and deterministically scrubs local paths, credentials, private addresses, identifiers, and scoped high-entropy values. Scrubbing is not a guarantee; inspect a dry run for sensitive logs.
 
 ## Interpret results
-- `STRONG`: compare the cited release, PR, or issue against the package and exact error before suggesting a dependency change.
+- `STRONG`: an upstream page matches this error. It does not mean the cause is upstream: a missing required field or a wrong argument also has issues with the same message. Compare the page with the local code and the exact error before suggesting any change.
+- `Linked in the error` / `"cited": true`: the error message itself points to that GitHub page. Read it first.
 - `WEAK`: hints only; verify against local code before changing dependencies.
 - `NONE`: investigate locally rather than repeatedly searching upstream.
 - `Search incomplete`: one or more lanes failed. Never describe a partial `NONE` as proof that no upstream cause exists.

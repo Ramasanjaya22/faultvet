@@ -40,7 +40,9 @@ impl Default for Request {
 
 #[derive(Debug, thiserror::Error)]
 pub enum InputError {
-    #[error("stderr is empty: nothing to diagnose")]
+    #[error(
+        "nothing to diagnose: stderr is empty, or its last 256 KB are one unbroken run of text"
+    )]
     Empty,
     #[error("max_tokens must be at least {MIN_MAX_TOKENS}")]
     BudgetTooSmall,

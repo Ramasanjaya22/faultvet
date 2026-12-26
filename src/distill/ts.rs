@@ -253,10 +253,15 @@ fn bundler(log: &str) -> Option<Headline> {
         });
     }
     let c = not_found.captures(log)?;
-    let whole = c.get(0)?;
+    // A logger that escapes newlines puts the require stack on the same line.
+    let whole = c.get(0)?.as_str();
+    let whole = whole
+        .split_once("\\nRequire stack:")
+        .or_else(|| whole.split_once(" Require stack:"))
+        .map_or(whole, |(message, _)| message);
     let explicit = regex!(r"\bERR_[A-Z0-9_]+\b").find(log);
     Some(Headline {
-        message: whole.as_str().to_string(),
+        message: whole.to_string(),
         code: Some(explicit.map_or("MODULE_NOT_FOUND".into(), |m| m.as_str().into())),
         specifiers: vec![c[1].to_string()],
         symbols: Vec::new(),
@@ -298,6 +303,17 @@ fn typed(log: &str) -> Option<Headline> {
             .find(|l| !l.is_empty())
             .unwrap_or("")
             .to_string();
+    }
+    // esbuild counts the errors first and lists them below.
+    if message.ends_with(':') {
+        let after = &log[caps.get(0)?.end()..];
+        let next = after.lines().map(str::trim).find(|l| !l.is_empty());
+        if let Some(next) = next.filter(|l| !l.starts_with("at ")) {
+            let detail = next
+                .split_once("ERROR: ")
+                .map_or(next, |(_, detail)| detail);
+            message = format!("{message} {detail}");
+        }
     }
     // ZodError prints its issues as JSON, so the line itself says only `[`.
     if matches!(message.as_str(), "[" | "[{") {
@@ -366,7 +382,8 @@ fn fallback_line(log: &str) -> String {
     lines()
         .find(|l| {
             let lower = l.to_ascii_lowercase();
-            (lower.contains("error") || lower.contains("failed"))
+            // Not a setting such as `warnOnError: true`.
+            regex!(r"\b(?:[A-Z]\w*)?(?:[Ee]rror|ERROR|ERR)s?\b|(?i:\bfailed\b)").is_match(l)
                 && !lower.starts_with("at ")
                 && lower.trim_end_matches([':', '.']) != "failed to compile"
                 && lower != "error during build:"

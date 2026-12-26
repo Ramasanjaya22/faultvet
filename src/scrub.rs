@@ -5,17 +5,28 @@
 //! The bias is to over-scrub. A lost word costs a little search quality; a
 //! leaked path or key cannot be taken back.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use aho_corasick::AhoCorasick;
 use regex::{Captures, Regex};
 use serde::Serialize;
 
+macro_rules! regex {
+    ($pattern:expr) => {{
+        static RE: LazyLock<Regex> = LazyLock::new(|| re($pattern));
+        &*RE
+    }};
+}
+
+mod issued;
+mod names;
 mod paths;
 
 use crate::distill::version;
+use names::Holds;
 
 pub const LOCAL_PATH: &str = "<LOCAL_PATH>";
 pub const SECRET: &str = "<SECRET>";
@@ -187,13 +198,22 @@ impl Scrubber {
         // JSON writes `/` as `\/`, which would hide a path from every rule below.
         let input = &input.replace(r"\/", "/");
         let mut names = self.names.clone();
+        // Containers run a service under its own name: in `/home/airflow/` next
+        // to `site-packages/airflow/` it is the package, not a person.
+        let installed: HashSet<&str> = regex!(r"(?:-packages|node_modules)/([\w.\-]+)/")
+            .captures_iter(input)
+            .filter_map(|c| c.get(1))
+            .map(|name| name.as_str())
+            .collect();
         paths::collect_user_names(input, &mut |name| {
-            if name.chars().count() >= 3 && !is_generic(name) {
+            if name.chars().count() >= 3 && !is_generic(name) && !installed.contains(name) {
                 names.insert(name.to_string());
             }
         });
 
-        let text = private_keys(input, &mut stats);
+        // Public keys are not secrets, and the base64 or hex in them looks random.
+        let (text, public) = protect_public_keys(input);
+        let text = private_keys(&text, &mut stats);
         let text = url_secrets(&text, &mut stats);
         let text = token_shapes(&text, &mut stats);
         let text = private_urls(&text, &mut stats);
@@ -218,7 +238,7 @@ impl Scrubber {
         let text = redact_names(&text, &names, "<USER>", &mut stats.usernames);
         let text = redact_names(&text, &self.folders, "<PROJECT>", &mut stats.project_names);
         let text = paths::sweep(&text, &mut stats);
-        (text, stats)
+        (restore_public_keys(&text, &public), stats)
     }
 
     /// Swaps each known root for a short one without spaces, keeping the path
@@ -304,13 +324,6 @@ fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("scrub regex")
 }
 
-macro_rules! regex {
-    ($pattern:expr) => {{
-        static RE: LazyLock<Regex> = LazyLock::new(|| re($pattern));
-        &*RE
-    }};
-}
-
 mod context;
 
 /// Replaces every match and counts it; `f` returns `None` to leave a match alone.
@@ -331,6 +344,47 @@ fn replace_counted(
         .into_owned()
 }
 
+/// Swaps public key material for placeholders that no rule matches. It is
+/// put back as it was: a public key is no secret, and what looks random in it
+/// is what a search needs to find.
+fn protect_public_keys(text: &str) -> (String, Vec<String>) {
+    let pem = regex!(concat!(
+        r"(?s)-----BEGIN [A-Z0-9 ]*(?:PUBLIC KEY|CERTIFICATE(?: REQUEST)?)-----",
+        r".*?(?:-----END [A-Z0-9 ]*(?:PUBLIC KEY|CERTIFICATE(?: REQUEST)?)-----|\z)",
+    ));
+    let openssh = regex!(concat!(
+        r"(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com)",
+        r"[ \t]+AAAA[A-Za-z0-9+/=]{16,}",
+    ));
+    let named = regex!(concat!(
+        r#"(?i)(["']?[\w.\-]*(?:public|publishable)[\w.\-]*key["']?[ \t]*[:=][ \t]*["']?)"#,
+        r#"([A-Za-z0-9+/=_.\-]{20,})"#,
+    ));
+    let mut saved: Vec<String> = Vec::new();
+    let mut swap = |m: &str| {
+        let mark = format!("\u{e000}{}\u{e001}", saved.len());
+        saved.push(m.to_string());
+        mark
+    };
+    let out = pem.replace_all(text, |c: &Captures| swap(&c[0]));
+    let out = openssh.replace_all(&out, |c: &Captures| swap(&c[0]));
+    // A field that says it holds a public key holds one, whatever its shape.
+    let out = named.replace_all(&out, |c: &Captures| format!("{}{}", &c[1], swap(&c[2])));
+    (out.into_owned(), saved)
+}
+
+fn restore_public_keys(text: &str, saved: &[String]) -> String {
+    let mark = regex!(r"\x{e000}(\d+)\x{e001}");
+    mark.replace_all(text, |c: &Captures| {
+        c[1].parse::<usize>()
+            .ok()
+            .and_then(|i| saved.get(i))
+            .cloned()
+            .unwrap_or_else(|| c[0].to_string())
+    })
+    .into_owned()
+}
+
 fn private_keys(text: &str, stats: &mut ScrubStats) -> String {
     let block = regex!(
         r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)"
@@ -344,7 +398,13 @@ fn url_secrets(text: &str, stats: &mut ScrubStats) -> String {
         r#"(?i)\b(authorization|x-api-key|x-auth-token|set-cookie|cookie)(["']?[ \t]*[:=][ \t]*)([^\n]+)"#
     );
     let text = replace_counted(text, header, &mut stats.secrets, |c| {
-        (!c[3].starts_with(SECRET)).then(|| format!("{}{}{SECRET}", &c[1], &c[2]))
+        let name = c[1].to_ascii_lowercase();
+        let hidden = if name == "cookie" || name == "set-cookie" {
+            hide_cookie(&c[3])
+        } else {
+            hide_header(&c[3])
+        };
+        hidden.map(|value| format!("{}{}{value}", &c[1], &c[2]))
     });
     let basic_auth = regex!(r#"(?i)\b([a-z][a-z0-9+.\-]*://)([^\s/"'`<>]+)@"#);
     replace_counted(&text, basic_auth, &mut stats.secrets, |c| {
@@ -352,30 +412,202 @@ fn url_secrets(text: &str, stats: &mut ScrubStats) -> String {
     })
 }
 
+/// Hides the value of each `name=value` pair of a cookie header, and leaves
+/// the attributes a browser or server sets.
+fn hide_cookie(value: &str) -> Option<String> {
+    const ATTRIBUTES: &[&str] = &[
+        "path",
+        "domain",
+        "expires",
+        "max-age",
+        "samesite",
+        "secure",
+        "httponly",
+        "priority",
+        "partitioned",
+        "comment",
+        "version",
+    ];
+    let mut out = String::with_capacity(value.len());
+    let mut changed = false;
+    for (i, part) in value.split(';').enumerate() {
+        if i > 0 {
+            out.push(';');
+        }
+        let Some((name, rest)) = part.split_once('=') else {
+            out.push_str(part);
+            continue;
+        };
+        let end = rest.find([' ', '\t']).unwrap_or(rest.len());
+        let core = rest[..end].trim_matches(['"', '\'']);
+        let lower_words = core
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b == b'-' || b == b'_');
+        let template = core.contains(['%', '{', '$']);
+        let attribute = ATTRIBUTES
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(name.trim()));
+        if core.len() >= 2 && !lower_words && !template && !attribute && !core.contains(SECRET) {
+            out.push_str(name);
+            out.push('=');
+            out.push_str(SECRET);
+            out.push_str(&rest[end..]);
+            changed = true;
+        } else {
+            out.push_str(part);
+        }
+    }
+    changed.then_some(out)
+}
+
+/// Hides the credential in a header value. A scheme word such as `Basic` stays,
+/// and so does a value that is plainly a message, a template or words.
+fn hide_header(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    if matches!(bytes.first(), Some(b'"' | b'\'')) {
+        let quote = bytes[0];
+        let mut i = 1;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' {
+                i += 2;
+            } else if bytes[i] == quote {
+                break;
+            } else {
+                i += 1;
+            }
+        }
+        if i < bytes.len() {
+            let inner = hide_auth(&value[1..i])?;
+            return Some(format!("{quote}{inner}{quote}{}", &value[i + 1..]));
+        }
+    }
+    hide_auth(value)
+}
+
+fn hide_auth(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let delimiter = |b: u8| b.is_ascii_whitespace() || matches!(b, b',' | b';' | b'}' | b']');
+    let end_of = |from: usize| {
+        bytes[from..]
+            .iter()
+            .position(|b| delimiter(*b))
+            .map_or(bytes.len(), |i| from + i)
+    };
+    let scheme_end = end_of(0);
+    let scheme = &value[..scheme_end];
+    let known = [
+        "basic",
+        "bearer",
+        "token",
+        "apikey",
+        "api-key",
+        "negotiate",
+        "digest",
+        "oauth",
+        "ntlm",
+        "ssws",
+        "aws4-hmac-sha256",
+    ]
+    .iter()
+    .any(|s| scheme.eq_ignore_ascii_case(s));
+    let (start, end) = if known {
+        let start = scheme_end
+            + bytes[scheme_end..]
+                .iter()
+                .take_while(|b| **b == b' ' || **b == b'\t')
+                .count();
+        if start >= bytes.len() {
+            return None;
+        }
+        let end = match bytes[start] {
+            b'"' | b'\'' => {
+                let quote = bytes[start];
+                let mut i = start + 1;
+                while i < bytes.len() && bytes[i] != quote {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                i.min(bytes.len())
+            }
+            _ => end_of(start),
+        };
+        (start, end)
+    } else {
+        (0, scheme_end)
+    };
+    let credential = &value[start..end];
+    let hidden = if credential.contains('=') && !known {
+        let (name, rest) = credential.split_once('=')?;
+        (!rest.is_empty() && hideable_auth_value(rest)).then(|| format!("{name}={SECRET}"))
+    } else {
+        hideable_auth_value(credential).then(|| SECRET.to_string())
+    }?;
+    Some(format!("{}{}{}", &value[..start], hidden, &value[end..]))
+}
+
+/// A value that is more likely a credential than a word: long enough, with a
+/// digit or a capital, and no template in it.
+fn hideable_auth_value(value: &str) -> bool {
+    let lower_words = value
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || matches!(b, b'-' | b'_'));
+    let template =
+        value.contains('%') || value.contains('{') || value.contains('$') || value.contains('(');
+    !template
+        && !lower_words
+        && value.len() >= 6
+        && value
+            .bytes()
+            .any(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+}
+
 /// Credentials recognisable by their shape, wherever they appear.
 fn token_shapes(text: &str, stats: &mut ScrubStats) -> String {
+    let text = &issued::keys(text, &mut stats.secrets);
     let shaped = regex!(concat!(
         r"\bsk-[A-Za-z0-9_\-]{6,}",
         r"|\bgh[pousr]_[A-Za-z0-9]{10,}",
         r"|\bgithub_pat_[A-Za-z0-9_]{10,}",
-        r"|\b(?:AKIA|ASIA)[0-9A-Z]{12,}",
-        r"|\bAIza[0-9A-Za-z_\-]{20,}",
+        r"|\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{12,}",
         r"|\bxox[abeoprs]-[A-Za-z0-9\-]{8,}",
-        r"|\bglpat-[A-Za-z0-9_\-]{10,}",
-        r"|\bnpm_[A-Za-z0-9]{30,}",
-        r"|\bpypi-[A-Za-z0-9_\-]{20,}",
         r"|\bhf_[A-Za-z0-9]{30,}",
-        r"|\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}",
-        r"|\bwhsec_[A-Za-z0-9]{8,}",
-        r"|\bdckr_pat_[A-Za-z0-9_\-]{10,}",
+        // Telegram: `<bot id>:<key>`, and `/bot<bot id>:<key>/` in its URLs.
+        r"|(?:\b|bot)\d{8,10}:[A-Za-z0-9_\-]{35}",
         // A webhook address is itself the credential.
-        r"|\bhooks\.slack\.com/[A-Za-z0-9_/\-]+",
-        r"|\bdiscord(?:app)?\.com/api/webhooks/[A-Za-z0-9_/\-]+",
+        r"|(?:https?://)?\bhooks\.slack\.com/[A-Za-z0-9_/\-]+",
+        r"|(?:https?://)?\bdiscord(?:app)?\.com/api/(?:v\d+/)?webhooks/[A-Za-z0-9_/\-]+",
+        r"|https?://[\w.\-]+\.webhook\.office\.com/[\w@/\-]+",
+        r"|https?://hooks\.zapier\.com/hooks/[\w/]+",
+        r"|https?://[\w.\-]+\.tines\.com/webhook/[\w/]+",
+        r"|\bpi_[A-Za-z0-9]{20,}_secret_[A-Za-z0-9]{20,}",
+        r"|\bpat\.[A-Za-z0-9_\-]{22}\.[0-9a-f]{24}\.[A-Za-z0-9]{20}",
+        r"|\b[0-9a-f]{32}-us\d{1,2}\b",
+        // Asana, Airtable, Mapbox, Discord bots and password hashes.
+        r"|\b[0-2]/1\d{13,}:[0-9a-fA-F]{32}",
+        r"|\bpat[A-Za-z0-9]{14,}\.[0-9a-fA-F]{64}",
+        r"|\b[sp]k\.eyJ[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{20,}",
+        r"|\b[MNO][A-Za-z0-9_\-]{23,27}\.[A-Za-z0-9_\-]{6,7}\.[A-Za-z0-9_\-]{27,}",
+        r"|\$2[abxy]\$\d\d\$[./A-Za-z0-9]{53}",
+        r"|\$[156y]\$(?:rounds=\d+\$)?[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9$]{22,}",
         // SendGrid. The minimum length is ASCII: `\w{16,}` is slow to compile.
         r"|\bSG\.[A-Za-z0-9_\-]{16,}[\w\-]*\.[A-Za-z0-9_\-]{16,}[\w\-]*",
+        r"|\bSG\.[A-Za-z0-9_=.\-]{40,}",
+        // Terraform Cloud, Azure AD, Facebook app, Hugging Face org, OpenShift.
+        r"|\b[A-Za-z0-9]{10,}\.atlasv1\.[A-Za-z0-9_=\-]{40,}",
+        r"|\b[A-Za-z0-9_~.]{3}[0-9]Q~[A-Za-z0-9_~.\-]{25,}",
+        r"|\b\d{15,16}\|[A-Za-z0-9_\-]{27,}",
         r"|\beyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]*",
+        r"|\bey[A-Za-z0-9]{17,}\.ey[A-Za-z0-9/_\-]{17,}(?:\.[A-Za-z0-9/_\-]*)?",
     ));
     let text = replace_counted(text, shaped, &mut stats.secrets, |_| Some(SECRET.into()));
+    // Azure and similar. Base64 has slashes, so this must precede the path rules.
+    let labelled = regex!(concat!(
+        r#"(?i)((?:account|shared|storage|access)[_\-]?key(?:\\?["'])?[ \t]*[:=][ \t]*(?:\\?["'])?)"#,
+        r"[A-Za-z0-9+/]{20,}={0,2}",
+    ));
+    let text = replace_counted(&text, labelled, &mut stats.secrets, |c| {
+        Some(format!("{}{SECRET}", &c[1]))
+    });
+    let text = aws_secret_keys(&text, stats);
     // `exa_provider` is an identifier; a key has a digit or is long.
     let exa = regex!(r"\bexa_[A-Za-z0-9_\-]{6,}");
     let text = replace_counted(&text, exa, &mut stats.secrets, |c| {
@@ -389,6 +621,37 @@ fn token_shapes(text: &str, stats: &mut ScrubStats) -> String {
     let basic = regex!(r"\b(Basic)[ \t]+[A-Za-z0-9+/]{12,}={0,2}");
     replace_counted(&text, basic, &mut stats.secrets, |c| {
         Some(format!("{} {SECRET}", &c[1]))
+    })
+}
+
+/// How often neighbouring characters change between upper case, lower case,
+/// digits and the rest. Words and paths come in runs; random text does not.
+fn class_switches(text: &str) -> usize {
+    let class = |b: u8| match b {
+        b'A'..=b'Z' => 0,
+        b'a'..=b'z' => 1,
+        b'0'..=b'9' => 2,
+        _ => 3,
+    };
+    text.as_bytes()
+        .windows(2)
+        .filter(|pair| class(pair[0]) != class(pair[1]))
+        .count()
+}
+
+/// A mangled C++ name, as in `undefined symbol: _ZN3c10...`. It looks random, but
+/// it is public and often the only searchable part of a binary mismatch.
+fn is_mangled_symbol(token: &str) -> bool {
+    regex!(r"^_Z(?:T[VTIS]|GV)?(?:N[rVKRO]*(?:St|S[a-z0-9]_)?)?\d{1,3}[A-Za-z_]\w*$")
+        .is_match(token)
+}
+
+/// An AWS secret access key without a label: exactly 40 base64 characters that
+/// do not read like a path.
+fn aws_secret_keys(text: &str, stats: &mut ScrubStats) -> String {
+    let run = regex!(r"[A-Za-z0-9/+]{40,}");
+    replace_counted(text, run, &mut stats.secrets, |c| {
+        (c[0].len() == 40 && class_switches(&c[0]) >= 16).then(|| SECRET.into())
     })
 }
 
@@ -476,46 +739,145 @@ fn is_private_v6(ip: &Ipv6Addr) -> bool {
         || ip.to_ipv4_mapped().is_some()
 }
 
+/// Replaces the secret-looking string literals inside a call expression.
+fn call_literals(call: &str, key: &str) -> Option<String> {
+    static CALL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"^([A-Za-z_][A-Za-z0-9_:.>\-]*)[ \t]*\("#).expect("call"));
+    let name = CALL.captures(call)?.get(1)?.as_str().to_ascii_lowercase();
+    // `loadFormat`, `packSSH2`, `Parameter(...)`, `dict(...)`: helpers, not
+    // constructors of a credential.
+    if [
+        "format", "pack", "param", "dict", "decode", "encode", "parse", "hash", "digest", "serial",
+        "load",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
+    {
+        return None;
+    }
+    let literal = regex!(r#""(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'"#);
+    let key_name = key.trim_matches(['"', '\'', '`', '_']);
+    let replaced = literal.replace_all(call, |l: &Captures| {
+        let raw = &l[0];
+        let bare = raw.trim_matches(['"', '\'']);
+        let lower = bare.to_ascii_lowercase();
+        let encoding = matches!(
+            lower.as_str(),
+            "utf-8"
+                | "utf8"
+                | "ascii"
+                | "base64"
+                | "hex"
+                | "json"
+                | "text"
+                | "latin-1"
+                | "binary"
+                | "pem"
+        );
+        let constant = !bare.is_empty()
+            && bare.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
+            && bare.len() >= 4;
+        let template = bare.contains(['{', '}', '%', '\\', '$', ' ', '\t']);
+        if bare.is_empty()
+            || is_placeholder(bare)
+            || is_type_word(bare)
+            || encoding
+            || constant
+            || template
+            || lower.contains("password")
+            || bare.eq_ignore_ascii_case(key_name)
+            || names::is_stand_in(bare)
+            || names::is_reference(bare)
+        {
+            return raw.to_string();
+        }
+        format!("{}{SECRET}{}", &raw[..1], &raw[raw.len() - 1..])
+    });
+    (replaced != call).then(|| replaced.into_owned())
+}
+
 /// `password=...`, `FOO_SECRET=...`, `"apiKey": "..."` and `--token ...`.
 fn assignments(text: &str, stats: &mut ScrubStats) -> String {
     let pair = regex!(concat!(
         r"(?i)(?P<key>[A-Za-z0-9_.\-]*",
-        r"(?:password|passwd|passphrase|pwd|secret|token|api[_\-]?key|access[_\-]?key|private[_\-]?key",
-        r"|credential|auth|cookie|session|dsn|salt|_key|_pass)",
+        r"(?:password|passwd|passphrase|pass|pwd|secret|token|nonce|verifier|otp|api[_\-]?key|access[_\-]?key|private[_\-]?key",
+        r"|credential|auth|cookie|session|dsn|salt|_key|_pass|[_.\-]pw|psw|psk)",
         r"[A-Za-z0-9_.\-]*)",
-        r#"(?P<sep>(?:\\?["'])?[ \t]*(?:=>|=|:)[ \t]*)"#,
-        r#"(?P<value>\\"[^"\n]*?\\"|"[^"\n]*"|'[^'\n]*'|`[^`\n]*`|[^\s,;&)\]}"'`]+)"#,
+        r#"(?P<sep>(?:\\?["'`])?[ \t]*(?:\][ \t]*)?(?:=>|={1,3}|:)[ \t]*)"#,
+        r#"(?P<value>\$\{[^}\s]*\}|\\"[^"\n]*?\\"|@?"(?:[^"\\\n]|\\.)*"|[A-Za-z]?"(?:[^"\\\n]|\\.)*"|[A-Za-z]?'(?:[^'\\\n]|\\.)*'|`(?:[^`\\\n]|\\.)*`|[A-Za-z_][A-Za-z0-9_:.>\-]*[ \t]*\([^)\n]{0,300}\)|[^\s,;&)\]}"'`]+)"#,
     ));
     let text = replace_counted(text, pair, &mut stats.secrets, |c| {
-        let key = c["key"].to_ascii_lowercase();
-        let value = c["value"].trim_matches(['"', '\'', '`', '\\']);
+        // `'Change password' => 'Verander wachtwoord'`: the key is a sentence,
+        // and only its last word matched the field-name pattern.
+        let mid_phrase = c.get(0).is_some_and(|m| {
+            let sep = &c["sep"];
+            text[..m.start()].ends_with(|ch: char| ch.is_whitespace())
+                && (sep.starts_with('"') || sep.starts_with('\''))
+        });
+        if mid_phrase {
+            return None;
+        }
+        let raw = &c["value"];
+        // `@"TctzYW"`, `b'...'`, `r"..."`: a string literal with a prefix.
+        let literal = ["@", "b", "r", "f", "u", "B", "R", "F", "U"]
+            .iter()
+            .find_map(|p| raw.strip_prefix(p))
+            .filter(|rest| rest.starts_with(['"', '\'']))
+            .unwrap_or(raw);
+        let quoted = raw.starts_with(['"', '\'', '`']) || literal != raw;
+        let value = literal.trim_matches(['"', '\'', '`', '\\']);
+        // `client_secret: Union[str, None]` and `PASSWORD = os.environ.get(...)`:
+        // a type or a call, not a value.
+        let type_annotation =
+            value.bytes().next().is_some_and(|b| b.is_ascii_uppercase()) && value.contains('[');
+        // `password: hash.toString('ascii')`, `token: req.params.token`: code.
+        // A dot in `547.n43h…` or an `!` in `!FdbjeuZf!` is a password, though.
+        let dotted_name =
+            value.contains('.') && !value.bytes().next().is_some_and(|b| b.is_ascii_digit());
+        let paired =
+            |open: char, close: char| value.find(open).is_some_and(|i| value[i..].contains(close));
+        let code_like = paired('(', ')')
+            || paired('{', '}')
+            || paired('[', ']')
+            || value.contains('?')
+            || value.contains("::")
+            || value.contains("->")
+            || dotted_name;
+        // `types.StringValue("qdspcg")`, `getenv("JWT_SECRET", "Guq…")`: the
+        // literal arguments of a call assigned to a credential field.
+        if !quoted && value.contains('(') && value.ends_with(')') {
+            if names::holds(&c["key"]) == Holds::Credential {
+                if let Some(call) = call_literals(value, &c["key"]) {
+                    return Some(format!("{}{}{}", &c["key"], &c["sep"], call));
+                }
+            }
+            return None;
+        }
+        if !quoted && (type_annotation || code_like) {
+            return None;
+        }
         if value.is_empty()
             || value.starts_with('=')
+            || value.contains(SECRET)
             || is_placeholder(value)
             || is_type_word(value)
+            || names::is_stand_in(value)
         {
             return None;
         }
-        let strong = [
-            "password",
-            "passwd",
-            "passphrase",
-            "pwd",
-            "secret",
-            "apikey",
-            "api_key",
-            "api-key",
-            "access_key",
-            "accesskey",
-            "private_key",
-            "privatekey",
-            "credential",
-        ]
-        .iter()
-        .any(|word| key.contains(word));
-        let looks_random = value.len() >= 8 && value.bytes().any(|b| b.is_ascii_digit());
+        let looks_random = value.len() >= 8
+            && value.bytes().any(|b| b.is_ascii_digit())
+            && value.bytes().any(|b| b.is_ascii_alphabetic())
+            && !names::reads_as_words(value);
         // `token: punc` is a parser talking; `TOKEN=x` is an assignment.
-        (strong || c["sep"].contains('=') || looks_random)
+        let numeric = value.bytes().all(|b| b.is_ascii_digit());
+        let secret = match names::holds(&c["key"]) {
+            Holds::Credential => true,
+            // `AUTH_ROLE_ADD = 1200` is a constant, not a short numeric token.
+            Holds::Perhaps => !numeric && (c["sep"].contains('=') || looks_random),
+            Holds::Nothing => false,
+        };
+        (secret && !names::is_reference(value))
             .then(|| format!("{}{}{SECRET}", &c["key"], &c["sep"]))
     });
     let flag = regex!(
@@ -546,7 +908,9 @@ fn assignments(text: &str, stats: &mut ScrubStats) -> String {
         })
         .into_owned();
     stats.secrets += fields;
-    let curl_user = regex!(r#"((?:^|[ \t])(?:-u|--user)[ \t]+)[^\s:"'<]+:[^\s"']+"#);
+    let curl_user = regex!(
+        r#"(\bcurl\b[^\n]*?[ \t](?:-u|--user)[ \t]+)(?:"[^"\n]*:[^"\n]*"|'[^'\n]*:[^'\n]*'|[^\s:"'<]+:[^\s"']+)"#
+    );
     replace_counted(&text, curl_user, &mut stats.secrets, |c| {
         Some(format!("{}{SECRET}", &c[1]))
     })
@@ -570,6 +934,15 @@ fn is_type_word(value: &str) -> bool {
         "null",
         "none",
         "any",
+        "callable",
+        "dict",
+        "list",
+        "literal",
+        "optional",
+        "set",
+        "tuple",
+        "typing",
+        "union",
         "unknown",
         "never",
         "str",
@@ -577,7 +950,6 @@ fn is_type_word(value: &str) -> bool {
         "bytes",
         "object",
         "field",
-        "optional",
         "secretstr",
         "required",
         "missing",
@@ -609,7 +981,17 @@ fn identities(text: &str, stats: &mut ScrubStats) -> String {
 
 fn run_identifiers(text: &str, stats: &mut ScrubStats) -> String {
     let uuid = regex!(r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
-    let text = replace_counted(text, uuid, &mut stats.uuids, |_| Some("<UUID>".into()));
+    let text = replace_counted(text, uuid, &mut stats.uuids, |c| {
+        let m = c.get(0)?;
+        let before = &text[..m.start()];
+        let start = before
+            .rfind(|ch: char| {
+                ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | '{' | '}' | ',' | '<' | '>')
+            })
+            .map_or(0, |i| i + 1);
+        // `arn:aws:kms:...:key/<uuid>` names an AWS resource, not a victim.
+        (!before[start..].starts_with("arn:")).then(|| "<UUID>".into())
+    });
     let iso = regex!(
         r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z\b|[ ]?[+\-]\d{2}:?\d{2}\b)?"
     );
@@ -719,12 +1101,19 @@ fn ipv4(text: &str, stats: &mut ScrubStats) -> String {
 }
 
 fn hosts(text: &str, stats: &mut ScrubStats) -> String {
+    let hosted = regex!(concat!(
+        r"(?i)\b[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?)*",
+        r"\.(?:s3(?:[.\-][a-z0-9\-]+)?\.amazonaws\.com|firebaseio\.com|firebaseapp\.com|appspot\.com)\b",
+    ));
+    let text = replace_counted(text, hosted, &mut stats.internal_hosts, |_| {
+        Some("<INTERNAL_HOST>".into())
+    });
     let internal = regex!(
         r"(?i)\b[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?(?:\.[a-z0-9\-]+)*\.(?:local|internal|corp|lan|intranet|intra|svc|localdomain|home\.arpa)\b"
     );
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
-    for m in internal.find_iter(text) {
+    for m in internal.find_iter(&text) {
         let before = text[..m.start()].chars().next_back();
         let mut after = text[m.end()..].chars();
         let next = after.next();
@@ -758,16 +1147,59 @@ fn hosts(text: &str, stats: &mut ScrubStats) -> String {
 /// Long hex and mixed-case strings: digests and keys with no known prefix.
 fn opaque_blobs(text: &str, stats: &mut ScrubStats) -> String {
     let hex = regex!(r"\b[0-9a-fA-F]{32,}\b");
-    let text = replace_counted(text, hex, &mut stats.secrets, |_| Some("<HEX>".into()));
+    let text = replace_counted(text, hex, &mut stats.secrets, |c| {
+        let at = c.get(0).map_or(0, |m| m.start());
+        (!named_as_hash(text, at)).then(|| "<HEX>".into())
+    });
     let blob = regex!(r"\b[A-Za-z0-9+_=\-]{40,}");
     replace_counted(&text, blob, &mut stats.secrets, |c| {
         let s = &c[0];
         let digits = s.bytes().filter(u8::is_ascii_digit).count();
         (digits >= 3
+            && !names::reads_as_words(s)
+            && !is_mangled_symbol(s)
             && s.bytes().any(|b| b.is_ascii_uppercase())
             && s.bytes().any(|b| b.is_ascii_lowercase()))
         .then(|| SECRET.into())
     })
+}
+
+/// Whether the field that holds the value at `at` is a checksum, a hash or a
+/// digest. Such a value is not a credential, and a search for it finds nothing.
+fn named_as_hash(text: &str, at: usize) -> bool {
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)["']?([\w./\-]+)["']?[ \t]*[:=][ \t]*["']?$"#).expect("field regex")
+    });
+    let is_hash = |name: &str| {
+        let lower = name.to_ascii_lowercase();
+        [
+            "hash",
+            "checksum",
+            "digest",
+            "sha256",
+            "sha1",
+            "md5",
+            "fingerprint",
+            "etag",
+        ]
+        .iter()
+        .any(|k| lower.contains(k))
+    };
+    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    if let Some(c) = FIELD.captures(&text[line_start..at]) {
+        if is_hash(&c[1]) {
+            return true;
+        }
+    }
+    if line_start > 0 {
+        let prev_end = line_start - 1;
+        let prev_start = text[..prev_end].rfind('\n').map_or(0, |i| i + 1);
+        let prev = &text[prev_start..prev_end];
+        if prev.trim_end().ends_with('{') && is_hash(prev) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Removes account and host names that turn up outside of paths.
@@ -780,28 +1212,39 @@ fn redact_names(
     if names.is_empty() {
         return text.to_string();
     }
-    let mut ordered: Vec<&String> = names.iter().collect();
-    ordered.sort_by_key(|n| std::cmp::Reverse(n.len()));
-    let alternation = ordered
+    // Not one big regex: its size limit would drop names from a long log.
+    // The matcher folds ASCII case only, so other scripts get both cases.
+    let patterns: BTreeSet<String> = names
         .iter()
-        .take(64)
-        .map(|n| regex::escape(n))
-        .collect::<Vec<_>>()
-        .join("|");
-    let Ok(pattern) = Regex::new(&format!(r"(?i)(?:{alternation})")) else {
-        return text.to_string();
-    };
+        .flat_map(|n| [n.clone(), n.to_lowercase(), n.to_uppercase()])
+        .collect();
+    let matcher = AhoCorasick::builder()
+        .ascii_case_insensitive(true)
+        .build(&patterns)
+        .expect("name matcher");
+    // `_` joins words here, so `alice_dev` still redacts `alice`.
+    let glued = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    // Overlapping, so a longer name that is glued cannot hide a shorter one.
+    let mut found: Vec<(usize, usize)> = matcher
+        .find_overlapping_iter(text)
+        .map(|m| (m.start(), m.end()))
+        .filter(|&(start, end)| {
+            !glued(text[..start].chars().next_back()) && !glued(text[end..].chars().next())
+        })
+        .collect();
+    // Leftmost first, then longest.
+    found.sort_by_key(|&(start, end)| (start, std::cmp::Reverse(end)));
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
-    for m in pattern.find_iter(text) {
-        // `_` joins words here, so `alice_dev` still redacts `alice`.
-        let glued = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-        if glued(text[..m.start()].chars().next_back()) || glued(text[m.end()..].chars().next()) {
+    for (start, end) in found {
+        if start < last {
+            // Overlaps a replaced name: extend it rather than leave a piece.
+            last = last.max(end);
             continue;
         }
-        out.push_str(&text[last..m.start()]);
+        out.push_str(&text[last..start]);
         out.push_str(placeholder);
-        last = m.end();
+        last = end;
         *count += 1;
     }
     out.push_str(&text[last..]);
@@ -852,7 +1295,22 @@ fn entropy_gate(text: &str, stats: &mut ScrubStats) -> String {
     ASSIGNMENT_VALUE
         .replace_all(text, |captures: &Captures<'_>| {
             let value = captures.name("value").expect("value").as_str();
-            if !is_entropy_secret(value) {
+            // `TypeError: someLongName2` is a sentence, not a field.
+            let key = captures["prefix"].trim_end_matches([' ', '\t', ':', '=']);
+            let reported = ["Error", "Exception", "Warning"]
+                .iter()
+                .any(|end| key.ends_with(end));
+            // `harvester-token-checksum` holds a hash of a token, not a token.
+            let lower = key.to_ascii_lowercase();
+            let hash = ["hash", "checksum", "digest", "fingerprint", "etag"]
+                .iter()
+                .any(|word| lower.contains(word));
+            let reported = reported || hash;
+            if reported
+                || !is_entropy_secret(value)
+                || is_mangled_symbol(value)
+                || names::reads_as_words(value)
+            {
                 return captures[0].to_string();
             }
             stats.high_entropy += 1;
