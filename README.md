@@ -17,7 +17,13 @@ every outbound query before anything is sent — no API key, no network calls.
 
 ## Look before it leaves
 
-Build from source (Rust 1.88 or newer, plus a C compiler for `rustls`/`ring`):
+Prebuilt archives for Linux (x64/arm64, glibc and musl), macOS (x64/arm64) and
+Windows x64 live on the [Releases page](https://github.com/Ramasanjaya22/faultvet/releases),
+with `SHA256SUMS`. The same release workflow builds the `faultvet` npm launcher
+and its platform packages (`npm/faultvet`); npm publishing runs when the
+repository's `NPM_TOKEN` secret is configured.
+
+Or build from source (Rust 1.88 or newer, plus a C compiler for `rustls`/`ring`):
 
 ```bash
 git clone https://github.com/Ramasanjaya22/faultvet.git

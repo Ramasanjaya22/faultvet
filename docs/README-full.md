@@ -100,6 +100,12 @@ model judges them against the local code.
 
 ### 1. Build
 
+Prebuilt archives for Linux x64/arm64 (glibc and musl), macOS x64/arm64 and
+Windows x64 are attached to [GitHub Releases](https://github.com/Ramasanjaya22/faultvet/releases),
+with `SHA256SUMS`. The release workflow also assembles the `faultvet` npm launcher
+and per-platform packages under `npm/faultvet`; `npm publish` runs when the
+`NPM_TOKEN` repository secret is present.
+
 You need Rust 1.88 or newer and a C compiler. faultvet's own code has no FFI and
 does not use OpenSSL, but its TLS library (`rustls` with the `ring` provider)
 compiles C and assembly.
@@ -464,9 +470,10 @@ when those rules change.
 - **Scrubber boundary:** local scrubbing is one layer of defence, not a
   replacement for data loss prevention. Proprietary secret formats can slip
   through.
-- **Distribution:** v0.1 is built from source. `bunx`/`npx` platform packages
-  (`optionalDependencies`) are planned for v0.2 once real use confirms the
-  design. There is no `init` command.
+- **Distribution:** v0.1 is built from source and from prebuilt GitHub Release
+  archives. The release workflow packages the `faultvet` npm launcher with
+  platform binaries as `optionalDependencies`; publishing to npm requires the
+  `NPM_TOKEN` repository secret. There is no `init` command.
 
 ## Development
 
@@ -474,6 +481,16 @@ when those rules change.
 cargo test                                   # offline
 cargo clippy --all-targets -- -D warnings
 ```
+
+### Releasing
+
+Pushing a tag like `v0.1.0` runs `.github/workflows/release.yml`: it builds seven
+targets, attaches platform archives plus `SHA256SUMS` to the GitHub Release,
+assembles `npm/faultvet` and seven platform packages, then publishes them to npm
+when the `NPM_TOKEN` secret is set. To retry packaging or publish after adding
+the secret, run the workflow manually with the existing tag
+(`gh workflow run release.yml -f tag=v0.1.0`). The tag must match the version in
+`Cargo.toml`.
 
 ## License
 

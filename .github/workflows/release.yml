@@ -1,0 +1,134 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and release (for example v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            ext: ''
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04
+            ext: ''
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-22.04
+            ext: ''
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-22.04
+            ext: ''
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            ext: ''
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            ext: ''
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            ext: '.exe'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Build binary
+        uses: houseabsolute/actions-rust-cross@v1
+        with:
+          command: build
+          target: ${{ matrix.target }}
+          toolchain: stable
+          args: --locked --release
+          strip: true
+
+      - name: Smoke test native runner
+        if: matrix.target == 'x86_64-unknown-linux-gnu' || matrix.target == 'x86_64-pc-windows-msvc'
+        shell: bash
+        run: |
+          "target/${{ matrix.target }}/release/faultvet${{ matrix.ext }}" --version
+          "target/${{ matrix.target }}/release/faultvet${{ matrix.ext }}" doctor
+
+      - name: Stage binary
+        shell: bash
+        run: |
+          mkdir -p "dist/bin/${{ matrix.target }}"
+          cp "target/${{ matrix.target }}/release/faultvet${{ matrix.ext }}" "dist/bin/${{ matrix.target }}/"
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: bin-${{ matrix.target }}
+          path: dist/bin
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: publish release and npm packages
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Download binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+          path: dist/bin
+          merge-multiple: true
+
+      - name: Package archives and npm packages
+        run: node scripts/package-release.mjs --tag "$RELEASE_TAG" --bin-dir dist/bin --out-dir dist --pack
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist/release
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" --clobber ./*
+          else
+            gh release create "$RELEASE_TAG" ./* \
+              --title "faultvet $RELEASE_TAG" \
+              --generate-notes \
+              --verify-tag
+          fi
+
+      - name: Publish npm packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: node scripts/publish-npm.mjs dist/npm
