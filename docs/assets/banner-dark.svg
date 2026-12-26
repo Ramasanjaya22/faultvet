@@ -1,33 +1,65 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 326" width="800" height="326" role="img" aria-labelledby="t d" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace">
-  <title id="t">faultvet</title>
-  <desc id="d">On your machine, stderr is scrubbed and distilled. Only three queries go to api.exa.ai. The results are scrubbed and ranked into an evidence dossier on your machine.</desc>
-  <rect width="800" height="326" fill="#0d0f12"/>
-  <path d="M20 34H34L40 18L46 48L52 34H64" fill="none" stroke="#ff6369" stroke-width="3"/>
-  <text x="78" y="45" font-size="34" font-weight="700" fill="#e6e8eb">fault<tspan fill="#46c386">vet</tspan></text>
-  <text x="780" y="42" text-anchor="end" font-size="13" fill="#a3a8b3">upstream evidence for JS/TS and Python errors</text>
-  <path d="M20 66H780" stroke="#5a6270" stroke-width="1"/>
-  <text x="20" y="96" font-size="12" fill="#a3a8b3">your machine</text>
-  <rect x="20" y="110" width="150" height="56" rx="4" fill="none" stroke="#ff6369" stroke-width="1.5"/>
-  <text x="95" y="134" text-anchor="middle" font-size="15" font-weight="700" fill="#e6e8eb">stderr</text>
-  <text x="95" y="153" text-anchor="middle" font-size="12" fill="#a3a8b3">paths, tokens, ANSI</text>
-  <rect x="223" y="110" width="150" height="56" rx="4" fill="none" stroke="#5a6270" stroke-width="1.5"/>
-  <text x="298" y="134" text-anchor="middle" font-size="15" font-weight="700" fill="#e6e8eb">scrub</text>
-  <text x="298" y="153" text-anchor="middle" font-size="12" fill="#a3a8b3">pattern matching</text>
-  <rect x="426" y="110" width="150" height="56" rx="4" fill="none" stroke="#5a6270" stroke-width="1.5"/>
-  <text x="501" y="134" text-anchor="middle" font-size="15" font-weight="700" fill="#e6e8eb">distill</text>
-  <text x="501" y="153" text-anchor="middle" font-size="12" fill="#a3a8b3">code, package</text>
-  <rect x="630" y="110" width="150" height="56" rx="4" fill="none" stroke="#46c386" stroke-width="1.5"/>
-  <text x="705" y="134" text-anchor="middle" font-size="15" font-weight="700" fill="#e6e8eb">dossier</text>
-  <text x="705" y="153" text-anchor="middle" font-size="12" fill="#a3a8b3">ranked evidence</text>
-  <path d="M170 138L223 138M216 134L223 138L216 142" fill="none" stroke="#5a6270" stroke-width="1.5"/>
-  <path d="M373 138L426 138M419 134L426 138L419 142" fill="none" stroke="#5a6270" stroke-width="1.5"/>
-  <path d="M20 212H480M522 212H684M726 212H780" stroke="#5a6270" stroke-width="1.5" stroke-dasharray="6 6"/>
-  <text x="20" y="232" font-size="12" fill="#a3a8b3">network</text>
-  <path d="M501 166L501 248M497 241L501 248L505 241" fill="none" stroke="#e6e8eb" stroke-width="1.5"/>
-  <text x="489" y="194" text-anchor="end" font-size="12" fill="#e6e8eb">3 queries</text>
-  <path d="M705 248L705 166M701 173L705 166L709 173" fill="none" stroke="#e6e8eb" stroke-width="1.5"/>
-  <text x="693" y="194" text-anchor="end" font-size="12" fill="#e6e8eb">results</text>
-  <rect x="426" y="248" width="354" height="56" rx="4" fill="none" stroke="#5a6270" stroke-width="1.5"/>
-  <text x="603" y="272" text-anchor="middle" font-size="15" font-weight="700" fill="#e6e8eb">api.exa.ai</text>
-  <text x="603" y="291" text-anchor="middle" font-size="12" fill="#a3a8b3">issues · changes · ecosystem</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-labelledby="title desc">
+  <title id="title">faultvet</title>
+  <desc id="desc">Your stack trace is evidence. faultvet scrubs local paths and tokens on your machine, distills the error signature, and shows the exact GitHub and ecosystem queries before a live search.</desc>
+  <defs>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M28 0H0V28" fill="none" stroke="#334155" stroke-width="0.6" opacity="0.28"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="420" fill="#05070c"/>
+  <rect width="1200" height="420" fill="url(#grid)"/>
+
+  <!-- left: local evidence -->
+  <path d="M48 45H58L63 31L69 59L74 45H84" fill="none" stroke="#ff7a7f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="98" y="56" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="32" font-weight="750" letter-spacing="-0.8" fill="#e8ebf0">fault<tspan fill="#55d394">vet</tspan></text>
+  <text x="690" y="52" text-anchor="end" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11" letter-spacing="1.3" fill="#98a2b3">LOCAL-FIRST ERROR TRIAGE · v0.1</text>
+
+  <text x="48" y="116" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="42" font-weight="720" letter-spacing="-1.4" fill="#e8ebf0">Your stack trace is</text>
+  <text x="46" y="169" font-family="'Instrument Serif', 'Iowan Old Style', Georgia, 'Times New Roman', serif" font-size="56" font-style="italic" font-weight="400" letter-spacing="-1" fill="#e8ebf0">evidence.</text>
+  <text x="690" y="165" text-anchor="end" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12" letter-spacing="0.2" fill="#55d394">● 0 network calls in --dry-run</text>
+
+  <rect x="48" y="190" width="642" height="184" rx="16" fill="#0b0f16" stroke="#222a36" stroke-width="1.2"/>
+  <text x="68" y="214" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11" letter-spacing="1.4" fill="#98a2b3">STDERR</text>
+  <text x="670" y="214" text-anchor="end" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11" letter-spacing="1.1" fill="#98a2b3">SCRUBBED BEFORE SEARCH</text>
+  <path d="M68 228H670" stroke="#222a36" stroke-width="1"/>
+
+  <text x="68" y="258" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" fill="#e8ebf0"><tspan fill="#ff6369" font-weight="700">!</tspan><tspan dx="10">Error [ERR_MODULE_NOT_FOUND]</tspan></text>
+  <text x="68" y="284" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" fill="#98a2b3">  Cannot find package 'zod' imported from</text>
+  <text x="68" y="310" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" fill="#e8ebf0">  /home/</text>
+  <rect x="146" y="296" width="66" height="17" rx="3" fill="#ff6369"/>
+  <text x="218" y="310" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" fill="#e8ebf0">/work/</text>
+  <rect x="278" y="296" width="66" height="17" rx="3" fill="#ff6369"/>
+  <text x="350" y="310" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" fill="#e8ebf0">/src/missing.mjs</text>
+  <text x="68" y="336" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" fill="#e8ebf0">  Authorization: Bearer </text>
+  <rect x="290" y="322" width="156" height="17" rx="3" fill="#ff6369"/>
+
+  <path d="M68 348H670" stroke="#222a36" stroke-width="1" stroke-dasharray="3 5"/>
+  <text x="68" y="367" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" fill="#55d394">signature</text>
+  <text x="150" y="367" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" fill="#e8ebf0">JS/TS · ERR_MODULE_NOT_FOUND · zod</text>
+
+  <path d="M710 64V386" stroke="#222a36" stroke-width="1" stroke-dasharray="4 7"/>
+
+  <!-- right: only what leaves -->
+  <text x="742" y="64" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11" letter-spacing="1.4" fill="#98a2b3">WHAT LEAVES YOUR MACHINE</text>
+
+  <rect x="742" y="88" width="410" height="128" rx="16" fill="#0b0f16" stroke="#222a36" stroke-width="1.2"/>
+  <text x="762" y="114" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12" fill="#55d394">[issues]</text>
+  <text x="1132" y="114" text-anchor="end" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11" fill="#98a2b3">first call</text>
+  <text x="762" y="145" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="14" fill="#e8ebf0">GitHub issue pull request release</text>
+  <text x="762" y="167" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="14" fill="#e8ebf0">zod ERR_MODULE_NOT_FOUND</text>
+  <text x="762" y="189" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="14" fill="#e8ebf0">Cannot find package 'zod'</text>
+
+  <path d="M762 220V250" stroke="#222a36" stroke-width="1.2"/>
+  <text x="780" y="241" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11" fill="#98a2b3">if evidence is not STRONG</text>
+
+  <rect x="742" y="258" width="410" height="106" rx="16" fill="#0b0f16" stroke="#222a36" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <text x="762" y="284" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12" fill="#55d394">[ecosystem]</text>
+  <text x="1132" y="284" text-anchor="end" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11" fill="#98a2b3">optional second call</text>
+  <text x="762" y="314" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="14" fill="#e8ebf0">zod ERR_MODULE_NOT_FOUND</text>
+  <text x="762" y="336" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="14" fill="#e8ebf0">Cannot find package 'zod'</text>
+
+  <text x="742" y="391" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.5" fill="#98a2b3">--deep plans all three lanes · max 3 Exa calls</text>
+  <text x="742" y="409" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.5" fill="#98a2b3">api.exa.ai only · --dry-run sends nothing</text>
+
+  <text x="48" y="405" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.5" fill="#98a2b3">Scrubbing is best-effort — inspect the dry run before a live search.</text>
 </svg>
