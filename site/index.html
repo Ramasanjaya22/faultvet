@@ -216,12 +216,13 @@ const cuts=[...stage.querySelectorAll('.cut')].map((el,i)=>({el,at:.06+i*.09,was
 const still=matchMedia('(prefers-reduced-motion:reduce)'),clamp=v=>Math.min(1,Math.max(0,v));
 let last=-1,tearing=false;
 // The secret shears along its own row: the halves slip apart and open on the placeholder.
-function shear(el,text){
+// `was` is the box before the swap; a shorter line can move the log, so the place is read after it.
+function shear(el,text,was){
   const a=el.getClientRects()[0],f=face.getBoundingClientRect();
   [[-1,'inset(0 0 50% 0)','inset(0 0 100% 0)'],[1,'inset(50% 0 0 0)','inset(100% 0 0 0)']].forEach(([way,from,to])=>{
     const d=document.createElement('span');
     d.className='shard';d.textContent=text;d.setAttribute('aria-hidden','true');
-    d.style.cssText=`left:${a.left-f.left}px;top:${a.top-f.top}px;width:${a.width}px;height:${a.height}px`;
+    d.style.cssText=`left:${a.left-f.left}px;top:${a.top-f.top}px;width:${was.width}px;height:${a.height}px`;
     face.append(d);
     d.animate([{transform:'none',clipPath:from,easing:'cubic-bezier(.23,1,.32,1)'},{transform:`translateX(${way*7}px)`,clipPath:from,offset:.4,easing:'cubic-bezier(.77,0,.175,1)'},{transform:`translateX(${way*10}px)`,clipPath:to}],{duration:620}).onfinish=()=>d.remove();
   });
@@ -234,8 +235,9 @@ function draw(){
   const live=root.classList.contains('live')&&!still.matches;
   cuts.forEach(c=>{
     const on=p>c.at;if(c.el.classList.contains('on')===on)return;
-    if(on&&live)shear(c.el,c.was);
+    const was=c.el.getClientRects()[0];
     c.el.classList.toggle('on',on);c.el.textContent=on?c.now:c.was;
+    if(on&&live)shear(c.el,c.was,was);
   });
   there.style.setProperty('--s',tearing||p>=SLIP?0:1);
   match.classList.toggle('off',p<SLIP);
