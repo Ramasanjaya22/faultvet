@@ -134,9 +134,9 @@ jobs:
             fi
             sleep $((attempt * 5))
           done
+          # Only the C compiler: linking with musl-gcc made the x86_64 binary segfault.
           target_env="$(echo '${{ matrix.target }}' | tr 'a-z-' 'A-Z_')"
           {
-            echo "CARGO_TARGET_${target_env}_LINKER=musl-gcc"
             echo "CC_${{ matrix.target }}=musl-gcc"
             echo "CC_${target_env}=musl-gcc"
           } >> "${GITHUB_ENV}"
