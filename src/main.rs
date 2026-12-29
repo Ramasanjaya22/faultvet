@@ -9,7 +9,9 @@ use faultvet::pipeline::{self, Request};
 use faultvet::{capture, client_config, doctor, mcp, paint};
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    let cli = Cli::parse();
+    cli.color.write_global();
+    match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             // Never `eprintln!`: it panics on a closed pipe.

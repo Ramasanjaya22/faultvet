@@ -123,12 +123,14 @@ fn save_failure(out: &Path, ended: &Ended) {
     } else {
         out.to_path_buf()
     };
+    let painted = crate::paint::width(&std::io::stderr());
     match save(&out, text.as_bytes()) {
         Err(error) => note(format_args!(
             "faultvet: could not save log (child exit status unchanged): {error}"
         )),
-        Ok(()) if crate::paint::width(&std::io::stderr()).is_some() => note(format_args!(
-            "\n\u{1b}[1mfaultvet saved the failure\u{1b}[0m\n\u{1b}[2mlog    \u{1b}[0m{}\n\u{1b}[2mnext   \u{1b}[0mfaultvet diagnose --dry-run --stderr-file {}",
+        Ok(()) if painted.is_some() => note(format_args!(
+            "\n{}log    {}\nnext   faultvet diagnose --dry-run --stderr-file {}",
+            crate::paint::paint("faultvet saved the failure", painted.unwrap_or(80)),
             out.display(),
             shell_word(&out)
         )),

@@ -1,5 +1,9 @@
 //! Colour and wrapping for a person at a terminal. Agents and pipes get the
 //! same report untouched, so nothing here may add or hide a fact.
+//!
+//! Colour never carries meaning alone: every mark is also a written word. A
+//! mark sets its own text and background, so it stays readable on any theme.
+//! Nothing is dimmed, because faint text is unreadable on many themes.
 
 use std::io::IsTerminal;
 use std::sync::LazyLock;
@@ -8,12 +12,23 @@ use anstream::{AutoStream, ColorChoice};
 use anstyle::{Ansi256Color, Style};
 use regex::Regex;
 
-/// What the scrubber removed is the one thing that gets a colour.
-const REMOVED: Style = Style::new()
-    .bg_color(Some(anstyle::Color::Ansi256(Ansi256Color(203))))
-    .fg_color(Some(anstyle::Color::Ansi256(Ansi256Color(16))));
+const fn fill(text: u8, ground: u8) -> Style {
+    Style::new()
+        .bold()
+        .fg_color(Some(anstyle::Color::Ansi256(Ansi256Color(text))))
+        .bg_color(Some(anstyle::Color::Ansi256(Ansi256Color(ground))))
+}
+/// Black on orange: the first line, so a report is easy to find in a long log.
+const BRAND: Style = fill(16, 208);
+/// White on dark red, far from the orange in lightness: taken out of the log.
+const REMOVED: Style = fill(231, 124);
+/// White on blue: a matching page exists.
+const FOUND: Style = fill(231, 25);
+/// Black on yellow: weak, missing or incomplete.
+const CAUTION: Style = fill(16, 220);
+/// Black on grey: nothing found.
+const EMPTY: Style = fill(16, 250);
 const STRONG: Style = Style::new().bold();
-const QUIET: Style = Style::new().dimmed();
 const LINK: Style = Style::new().underline();
 
 const WIDEST: usize = 100;
@@ -50,15 +65,17 @@ pub fn paint(text: &str, width: usize) -> String {
         } else if line.starts_with("  ") && !line.starts_with("   ") {
             // A command to copy: a wrapped one would not run.
             out.push_str(&line);
+        } else if index == 0 {
+            out.push_str(&paint_headline(&line, width));
         } else {
-            out.push_str(&paint_line(&line, index == 0, width));
+            out.push_str(&paint_line(&line, width));
         }
         out.push('\n');
     }
     out
 }
 
-/// Page text stays quiet behind a rule, so it never looks like the report.
+/// Page text stays behind a rule, so it never looks like the report.
 fn paint_quote(quote: &str, width: usize) -> String {
     const GUTTER: &str = "            \u{2502} ";
     let room = width.saturating_sub(GUTTER.chars().count());
@@ -75,46 +92,110 @@ fn paint_quote(quote: &str, width: usize) -> String {
             lines.push(word.to_string());
         }
     }
-    let lines: Vec<String> = lines
-        .iter()
-        .map(|line| styled(QUIET, &format!("{GUTTER}{line}")))
-        .collect();
+    let lines: Vec<String> = lines.iter().map(|line| format!("{GUTTER}{line}")).collect();
     lines.join("\n")
 }
 
-fn paint_line(line: &str, headline: bool, width: usize) -> String {
+/// A bar across the whole report width, with the verdict marked inside it.
+fn paint_headline(line: &str, width: usize) -> String {
+    let mut rows = vec![String::new()];
+    for (i, word) in line.split(' ').enumerate() {
+        let row = rows.last_mut().expect("starts with one row");
+        if i > 0 && row.chars().count() + 1 + word.chars().count() > width {
+            rows.push(word.to_string());
+        } else {
+            if i > 0 {
+                row.push(' ');
+            }
+            row.push_str(word);
+        }
+    }
+    let rows: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            let row = format!("{row:<width$}");
+            let found = row
+                .split(' ')
+                .find_map(|word| Some((word.trim_end_matches(':'), verdict(word)?)));
+            match found.and_then(|(word, style)| Some((row.split_once(word)?, word, style))) {
+                Some(((before, after), word, style)) => {
+                    styled(BRAND, before) + &styled(style, word) + &styled(BRAND, after)
+                }
+                None => styled(BRAND, &row),
+            }
+        })
+        .collect();
+    rows.join("\n")
+}
+
+fn paint_line(line: &str, width: usize) -> String {
     let label = LABEL
         .find(line)
         .map(|m| m.end())
-        .filter(|end| *end <= LABELS && !headline)
+        .filter(|end| *end <= LABELS)
         .unwrap_or(0);
     let (label, body) = line.split_at(label);
     let indent = label.chars().count();
-    let mut out = if label.trim().is_empty() {
-        label.to_string()
-    } else {
-        styled(QUIET, label)
+    let name = label.trim();
+    let mut out = match name {
+        "" => label.to_string(),
+        // The same mark as the placeholders, so this row explains them.
+        "removed" if !body.starts_with("nothing") => mark(REMOVED, name, label),
+        _ => mark(STRONG, name, label),
     };
-    let mut column = indent;
+    let caution = match name {
+        "key" => body.find("not set"),
+        "skill" => body.find("not installed"),
+        "" => body.starts_with("Search incomplete").then_some(0),
+        _ => None,
+    };
+    let (mut column, mut at, mut marked) = (indent, 0, false);
     for (i, word) in body.split(' ').enumerate() {
-        let shown = PLACEHOLDER.replace_all(word, |c: &regex::Captures<'_>| {
-            format!(" {} ", c[1].to_lowercase().replace('_', " "))
+        let size = word.chars().count();
+        // Two words: "not set", "not installed", "Search incomplete".
+        let warned = caution.is_some_and(|start| {
+            at >= start && body[start..at].matches(' ').count() < 2 && !word.is_empty()
         });
-        let size = shown.chars().count();
         if i > 0 {
             if column + 1 + size > width && column > indent {
                 out.push('\n');
                 out.push_str(&" ".repeat(indent));
                 column = indent;
             } else {
-                out.push(' ');
+                // One mark for the phrase, without a gap in the middle.
+                out.push_str(&if warned && marked {
+                    styled(CAUTION, " ")
+                } else {
+                    " ".to_string()
+                });
                 column += 1;
             }
         }
         column += size;
-        out.push_str(&paint_word(word, headline || label.trim_end() == "error"));
+        marked = warned;
+        out.push_str(&if warned {
+            let bare = word.trim_end_matches([',', '.']);
+            mark(CAUTION, bare, word)
+        } else {
+            paint_word(word, name == "error")
+        });
+        at += word.len() + 1;
     }
     out
+}
+
+fn verdict(word: &str) -> Option<Style> {
+    match word {
+        "STRONG:" => Some(FOUND),
+        "WEAK:" => Some(CAUTION),
+        "NONE:" => Some(EMPTY),
+        _ => None,
+    }
+}
+
+/// Styles `part` where it stands in `whole`; the rest stays as it is.
+fn mark(style: Style, part: &str, whole: &str) -> String {
+    whole.replacen(part, &styled(style, part), 1)
 }
 
 fn paint_word(word: &str, strong: bool) -> String {
@@ -127,12 +208,10 @@ fn paint_word(word: &str, strong: bool) -> String {
         _ => text.to_string(),
     };
     let (mut out, mut from) = (String::new(), 0);
-    for found in PLACEHOLDER.captures_iter(word) {
-        let whole = found.get(0).expect("group 0 always matches");
-        out.push_str(&base(&word[from..whole.start()]));
-        let name = found[1].to_lowercase().replace('_', " ");
-        out.push_str(&styled(REMOVED, &format!(" {name} ")));
-        from = whole.end();
+    for found in PLACEHOLDER.find_iter(word) {
+        out.push_str(&base(&word[from..found.start()]));
+        out.push_str(&styled(REMOVED, found.as_str()));
+        from = found.end();
     }
     out + &base(&word[from..])
 }
@@ -163,7 +242,7 @@ mod tests {
             "head\nopen <LOCAL_PATH>/x\n   <untrusted_web_evidence source=\"https://a\">hi</untrusted_web_evidence>",
             80,
         );
-        assert!(out.contains(&styled(REMOVED, " local path ")), "{out:?}");
+        assert!(out.contains(&styled(REMOVED, "<LOCAL_PATH>")), "{out:?}");
         assert!(
             strip_ansi(&out).contains("web quote, untrusted: hi"),
             "{out:?}"
@@ -177,5 +256,72 @@ mod tests {
             !out.contains("\u{1b}]") && !out.contains('\u{7}'),
             "{out:?}"
         );
+    }
+
+    #[test]
+    fn painting_changes_no_words_and_never_dims() {
+        for line in [
+            "upstream STRONG: 1 matching page",
+            "removed  1 local path",
+            "Search incomplete, lanes unavailable: issues",
+            "key       EXA_API_KEY not set (live searches need it)",
+        ] {
+            for text in [line.to_string(), format!("head\n{line}")] {
+                let out = paint(&text, 100);
+                let plain = strip_ansi(&out);
+                let rows: Vec<&str> = plain.lines().map(str::trim_end).collect();
+                assert_eq!(rows.join("\n"), text);
+                assert!(!out.contains("\u{1b}[2m"), "{out:?}");
+            }
+        }
+        let out = paint("head\nSearch incomplete, lanes unavailable: x", 100);
+        assert_eq!(out.matches(&CAUTION.to_string()).count(), 3, "{out:?}");
+    }
+
+    #[test]
+    fn the_first_line_is_a_bar_of_one_width_even_when_it_wraps() {
+        let out = paint(
+            "upstream STRONG: 12 matching pages from 3 searches\nerror    x",
+            40,
+        );
+        assert!(out.contains(&styled(FOUND, "STRONG")), "{out:?}");
+        let plain = strip_ansi(&out);
+        let sizes: Vec<usize> = plain.lines().map(|l| l.chars().count()).collect();
+        assert_eq!(sizes[..2], [40, 40], "{plain}");
+    }
+
+    /// WCAG AAA asks for 7:1, AA for 4.5:1.
+    #[test]
+    fn every_mark_has_strong_contrast() {
+        let light = |index: u8| {
+            let rgb = if index >= 232 {
+                [8 + 10 * (index - 232); 3]
+            } else {
+                let n = index - 16;
+                [n / 36, n / 6 % 6, n % 6].map(|c| if c == 0 { 0 } else { 55 + 40 * c })
+            };
+            let [r, g, b] = rgb.map(|c| {
+                let c = f64::from(c) / 255.0;
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        for style in [BRAND, REMOVED, FOUND, CAUTION, EMPTY] {
+            let index = |c: Option<anstyle::Color>| match c {
+                Some(anstyle::Color::Ansi256(c)) => c.0,
+                other => panic!("{other:?}"),
+            };
+            let (a, b) = (
+                light(index(style.get_fg_color())),
+                light(index(style.get_bg_color())),
+            );
+            let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+            println!("contrast {ratio:.1}");
+            assert!(ratio >= 6.0, "{ratio}");
+        }
     }
 }

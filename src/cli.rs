@@ -14,6 +14,8 @@ use crate::pipeline::{DEFAULT_MAX_TOKENS, MIN_MAX_TOKENS};
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
+    #[command(flatten)]
+    pub color: colorchoice_clap::Color,
 }
 
 #[derive(Debug, Subcommand)]

@@ -530,6 +530,15 @@ fn a_missing_key_is_two_lines_that_offer_the_dry_run() {
     );
 }
 
+#[test]
+fn the_color_flag_forces_marks_through_a_pipe() {
+    let output = run(
+        &["--color", "always", "diagnose", "--dry-run"],
+        LOG.as_bytes(),
+    );
+    assert!(output.stdout.contains(&0x1b), "{output:?}");
+}
+
 /// Agents and pipes must never see colour codes.
 #[test]
 fn a_pipe_gets_no_colour_codes() {
