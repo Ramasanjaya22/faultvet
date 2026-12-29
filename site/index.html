@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>faultvet: find the upstream report for your crash</title>
+<meta name="description" content="A CLI and MCP tool for JS/TS and Python crashes. It strips local paths and secrets on your machine, then finds GitHub issues that mention the same error.">
+<meta name="theme-color" content="#ff4f36">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23ff4f36' d='M0 0h9L7 6l2 3-2 7H0z'/%3E%3Cpath fill='%23190402' d='M16 2h-6L8 8l2 3-1 5h7z'/%3E%3C/svg%3E">
+<link rel="preload" href="mono-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:Mono;src:url(mono-Regular.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Mono;src:url(mono-Bold.woff2) format("woff2");font-weight:700;font-display:swap}
+:root{--red:#ff4f36;--ink:#190402;--behind:#fff;--pad:clamp(16px,2.6vw,44px);--s:0}
+*{box-sizing:border-box;margin:0}
+html{background:var(--ink);overflow-x:clip;-webkit-text-size-adjust:100%}
+body{font:400 clamp(15px,1.15vw,18px)/1.55 Mono,ui-monospace,monospace;color:var(--red);overflow-x:clip}
+a{color:inherit;text-underline-offset:.2em}
+a:focus-visible,button:focus-visible{outline:3px solid currentColor;outline-offset:4px}
+h1,h2{font-weight:700;line-height:1.12;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:clamp(26px,3vw,46px)}
+pre,code{font:inherit}
+
+/* The page is two slabs. Left is your machine, right is the public web. */
+.stage{height:320svh;position:relative}
+.pin{position:sticky;top:0;height:100svh;min-height:560px;overflow:hidden;background:var(--ink)}
+.slab{position:absolute;inset:-40svh 0;will-change:transform}
+.here{background:var(--red);color:var(--ink);clip-path:polygon(0 0,56% 0%,58% 9%,53% 14%,55% 24%,50.5% 29%,54% 38%,51% 46%,56% 52%,52% 60%,54% 71%,48% 76%,51% 88%,46% 100%,0 100%)}
+.there{background:var(--ink);color:var(--red);clip-path:polygon(56% 0%,58% 9%,53% 14%,55% 24%,50.5% 29%,54% 38%,51% 46%,56% 52%,52% 60%,54% 71%,48% 76%,51% 88%,46% 100%,100% 100%,100% 0);transform:translateY(calc(var(--s)*-27svh))}
+.face{position:absolute;inset:40svh 0}
+.nav{position:absolute;z-index:2;top:0;padding:18px var(--pad);font-weight:700}
+.nav.l{left:0;color:var(--ink);font-size:1.25em}
+.nav.r{right:0;color:var(--red);background:var(--ink);padding-left:.6em;display:flex;gap:1.6em}
+.top,.low{position:absolute}
+.top{top:13svh}
+.low{bottom:7svh}
+.here .top,.here .low{left:var(--pad);width:calc(48% - var(--pad))}
+.there .top,.there .low{left:59%;right:var(--pad)}
+.top h1{font-size:clamp(24px,min(2.7vw,5svh),46px)}
+.top p{margin-top:.9em;max-width:48ch}
+.top .go a{display:inline-block;background:var(--ink);color:var(--red);font-weight:700;text-decoration:none;padding:.7em 1.1em}
+.top .go a:hover{background:#000}
+.small{font-size:clamp(12px,min(1.08vw,2svh),17px);line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.error{margin-top:.35em;font-weight:700;font-size:min(4vw,7.4svh);line-height:1.08;letter-spacing:-.01em;white-space:pre-line}
+.found{font-size:clamp(18px,1.9vw,30px);font-weight:700;line-height:1.25}
+.cut.on{background:var(--behind);color:var(--ink);font-weight:700;padding:0 .3em}
+
+/* The same crack runs on down the page. */
+.pair{position:relative;display:grid;grid-template-columns:44% 1fr;isolation:isolate}
+.pair::before{content:"";position:absolute;inset:-1px 0;background:var(--red);z-index:-1;clip-path:var(--seam)}
+.pair>div{padding:clamp(64px,9vw,150px) var(--pad)}
+.pair>.a{color:var(--ink)}
+.pair>.b{padding-left:9vw}
+.pair p{max-width:58ch;margin-top:1.1em}
+.pair h2+p{margin-top:1.4em}
+.query{font-weight:700;font-size:clamp(17px,1.75vw,27px);line-height:1.35;overflow-wrap:anywhere}
+.pair .query{margin-top:1.6em;max-width:none}
+.query+p{margin-top:.4em}
+.prompt{margin-top:1.6em;white-space:pre-wrap;overflow-wrap:anywhere}
+button{margin-top:1.6em;font:700 1em/1 Mono,monospace;color:var(--red);background:var(--ink);border:0;padding:1em 1.3em;cursor:pointer}
+button:hover{background:#000}
+blockquote{margin:1.2em 0 0;padding-left:1.1em;border-left:3px solid;max-width:56ch}
+.cmd{margin-top:1.6em;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:700}
+
+@media (prefers-reduced-motion:reduce){.stage{height:100svh}}
+@media (max-width:760px) and (max-height:760px){.here .low .small{display:none}}
+@media (max-width:760px){
+  /* On a phone the crack lies flat: your machine above, the web below. */
+  .slab{inset:0 -60vw}
+  .face{inset:0 60vw}
+  .here{clip-path:polygon(0 0,100% 0,100% 59%,79% 61%,72% 58.5%,58% 60.5%,49% 58%,41% 61%,30% 59%,0 60.5%)}
+  .there{clip-path:polygon(0 60.5%,30% 59%,41% 61%,49% 58%,58% 60.5%,72% 58.5%,79% 61%,100% 59%,100% 100%,0 100%);transform:translateX(calc(var(--s)*60vw))}
+  .here .top,.here .low,.there .top,.there .low{left:var(--pad);right:var(--pad);width:auto}
+  .here .top{top:60px}
+  .here .low{bottom:43.5svh}
+  .there .low{top:64svh;bottom:auto}
+  .there .top{top:82svh;bottom:auto}
+  .top p{margin-top:.6em;line-height:1.45}
+  .small{line-height:1.45}
+  .cmd{font-size:13px}
+  .small .more{display:none}
+  .error{font-size:6vw;white-space:normal}
+  .nav.l,.nav.r{color:var(--ink);background:none}
+  .nav.r{gap:1em}
+  .pair{display:block}
+  .pair::before{display:none}
+  .pair>div{padding:64px var(--pad)}
+  .pair>.a{background:var(--red);padding-bottom:88px;margin-bottom:-26px;clip-path:polygon(0 0,100% 0,100% calc(100% - 30px),81% calc(100% - 8px),74% calc(100% - 26px),46% calc(100% - 4px),37% calc(100% - 22px),12% 100%,0 calc(100% - 14px))}
+  .pair>.b{padding-left:var(--pad)}
+}
+</style>
+</head>
+<body>
+<main>
+<section class="stage" id="fault">
+ <div class="pin">
+  <div class="slab here"><div class="face">
+<div class="top"><h1>Find the GitHub issue behind your crash without sending the log.</h1>
+<p>faultvet is a command line and MCP tool for you and your coding agent. It cuts out the paths and secrets it recognises, then searches with the error alone.</p>
+<p class="go"><a href="#install">Install faultvet</a></p></div>
+<div class="low"><pre class="small">Authorization: Bearer <span class="cut on" data-was="not-a-real-token-8f3kQ2">&lt;SECRET&gt;</span>
+File "<span class="cut on" data-was="/home/jdoe/work/acme-shop/app/auth.py">&lt;LOCAL_PATH&gt;</span>", line 14<span class="more">
+File "passlib/handlers/bcrypt.py", line 620
+  version = _bcrypt.__about__.__version__</span>
+AttributeError:</pre>
+<div class="error">module 'bcrypt'
+has no attribute
+'__about__'</div></div>
+  </div></div>
+  <div class="slab there"><div class="face">
+<div class="top" id="match"><p class="found">Same error, already on GitHub.</p>
+<p><a href="https://github.com/pyca/bcrypt/issues/684">pyca/bcrypt #684</a></p></div>
+<div class="low"><pre class="small">pyca/bcrypt #684, filed 29 Nov 2023<span class="more">
+For bcrypt 4.1.1, I get this error/warning when I run this code
+File "passlib\handlers\bcrypt.py", line 620</span>
+AttributeError:</pre>
+<div class="error">module 'bcrypt'
+has no attribute
+'__about__'</div></div>
+  </div></div>
+  <div class="nav l">faultvet</div>
+  <nav class="nav r"><a href="#install">Install</a><a href="https://github.com/Ramasanjaya22/faultvet">GitHub</a></nav>
+ </div>
+</section>
+
+<section class="pair" style="--seam:polygon(0 0,48.5% 0%,50% 17%,46% 24%,48% 58%,44.5% 66%,47% 100%,0 100%)">
+ <div class="a"><h2>What stays</h2>
+<p>The log. The folder it came from. Issued keys, tokens, passwords and IP addresses it recognises.</p>
+<p>faultvet cuts them out on your machine, before it plans a search. It misses some: on a held-out test it caught 90.1% of real credentials.</p>
+<p>Add <code>--dry-run</code> to read the exact search text first. A dry run makes no network calls.</p></div>
+ <div class="b"><h2>What crosses</h2>
+<p class="query">GitHub issue pull request release bcrypt AttributeError: module 'bcrypt' has no attribute '__about__'</p>
+<p>Searched only on github.com.</p>
+<p class="query">bcrypt AttributeError: module 'bcrypt' has no attribute '__about__'</p>
+<p>Sent only if the first search finds no strong match.</p>
+<p>These searches go to <a href="https://exa.ai">Exa</a>, which bills live searches to your own key.</p></div>
+</section>
+
+<section class="pair" id="install" style="--seam:polygon(0 0,47% 0%,44.5% 21%,49% 30%,46.5% 63%,50% 72%,47.5% 100%,0 100%)">
+ <div class="a"><h2>Install</h2>
+<p>Download a build for Linux, macOS or Windows from <a href="https://github.com/Ramasanjaya22/faultvet/releases">Releases</a>, or build it with Rust 1.88 or newer.</p>
+<pre class="cmd">git clone \
+  https://github.com/Ramasanjaya22/faultvet
+cd faultvet
+cargo build --release</pre>
+<p>Then run whatever is failing through it:</p>
+<pre class="cmd">faultvet run -- npm test
+faultvet diagnose --dry-run \
+  --stderr-file .faultvet-last.log</pre>
+<p>It reads JS/TS and Python errors. MIT licensed, on <a href="https://github.com/Ramasanjaya22/faultvet">GitHub</a>.</p></div>
+ <div class="b"><h2>You get the matching pages and quotes</h2>
+<p class="query">AttributeError: module 'bcrypt' has no attribute '__about__' with new 4.1.1 version</p>
+<p>ISSUE&nbsp; <a href="https://github.com/pyca/bcrypt/issues/684">github.com/pyca/bcrypt/issues/684</a></p>
+<blockquote>For bcrypt 4.1.1, I get this error/warning when I run this code</blockquote>
+<p>Quotes from the web reach the agent marked as untrusted, so a comment on an issue is not an instruction. Whether the page explains your crash is for you or the agent to check. faultvet never edits your code.</p></div>
+</section>
+
+<section class="pair" style="--seam:polygon(0 0,47.5% 0%,50% 34%,46% 43%,48.5% 100%,0 100%)">
+ <div class="a"><h2>Or let your agent install it</h2>
+<p>Paste this into Claude Code, Codex or OpenCode.</p>
+<p class="prompt" id="prompt">Install and configure faultvet by following https://github.com/Ramasanjaya22/faultvet/blob/main/docs/AGENT-INSTALL.md. Register the faultvet MCP server for the agent you are running in, install the bundled skill, and verify with `faultvet doctor` and a dry run. Never print, log or commit EXA_API_KEY.</p>
+<button type="button" id="copy">Copy the prompt</button></div>
+ <div class="b"><h2>It misses some secrets</h2>
+<p>In a test on credentials labelled by people, it hid 90.1% of the real ones, so about one in ten got through. It also blanked 30.4% of harmless values that looked like credentials.</p>
+<p>Private package names and secrets with no recognisable shape can get through. Read the dry run before you send a log you care about. <a href="https://github.com/Ramasanjaya22/faultvet/blob/main/docs/README-full.md#what-still-gets-through">What still gets through</a></p></div>
+</section>
+</main>
+<script>
+// Scroll moves the right slab along the crack until the same error lines up.
+// 0.04-0.26 values are cut out of the log, one by one
+// 0.22-0.78 the slab slips into place
+// 0.80      the match is named
+const stage=document.querySelector('#fault'),there=stage.querySelector('.there'),match=document.querySelector('#match');
+const cuts=[...stage.querySelectorAll('.cut')].map(el=>({el,was:el.dataset.was,now:el.textContent}));
+const range=(v,a,b)=>Math.min(1,Math.max(0,(v-a)/(b-a))),smooth=t=>t*t*(3-2*t);
+let last=-1;
+function draw(){
+  const r=stage.getBoundingClientRect(),p=r.height>innerHeight+1?range(-r.top,0,r.height-innerHeight):1;
+  if(p!==last){
+    last=p;
+    cuts.forEach((c,i)=>{const on=p>.06+i*.09;if(c.el.classList.contains('on')!==on){c.el.classList.toggle('on',on);c.el.textContent=on?c.now:c.was}});
+    there.style.setProperty('--s',(1-smooth(range(p,.22,.78))).toFixed(4));
+    match.style.visibility=p>=.8?'visible':'hidden';
+  }
+}
+let queued=false;
+const ask=()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;draw()})}};
+addEventListener('scroll',ask,{passive:true});addEventListener('resize',ask);draw();
+const copy=document.querySelector('#copy');
+copy.addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText(document.querySelector('#prompt').textContent);copy.textContent='Copied'}
+  catch{getSelection().selectAllChildren(document.querySelector('#prompt'));copy.textContent='Selected, press Ctrl+C'}
+  setTimeout(()=>copy.textContent='Copy the prompt',2500);
+});
+</script>
+</body>
+</html>
