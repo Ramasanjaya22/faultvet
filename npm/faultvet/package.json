@@ -1,6 +1,6 @@
 {
   "name": "faultvet",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local-first crash and build-error debugger for JS/TS and Python, with an MCP server.",
   "license": "MIT",
   "repository": {
@@ -33,12 +33,12 @@
     "python"
   ],
   "optionalDependencies": {
-    "faultvet-linux-x64-gnu": "0.1.0",
-    "faultvet-linux-arm64-gnu": "0.1.0",
-    "faultvet-linux-x64-musl": "0.1.0",
-    "faultvet-linux-arm64-musl": "0.1.0",
-    "faultvet-darwin-x64": "0.1.0",
-    "faultvet-darwin-arm64": "0.1.0",
-    "faultvet-win32-x64-msvc": "0.1.0"
+    "faultvet-linux-x64-gnu": "0.1.1",
+    "faultvet-linux-arm64-gnu": "0.1.1",
+    "faultvet-linux-x64-musl": "0.1.1",
+    "faultvet-linux-arm64-musl": "0.1.1",
+    "faultvet-darwin-x64": "0.1.1",
+    "faultvet-darwin-arm64": "0.1.1",
+    "faultvet-win32-x64-msvc": "0.1.1"
   }
 }
