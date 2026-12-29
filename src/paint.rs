@@ -18,9 +18,19 @@ const fn fill(text: u8, ground: u8) -> Style {
         .fg_color(Some(anstyle::Color::Ansi256(Ansi256Color(text))))
         .bg_color(Some(anstyle::Color::Ansi256(Ansi256Color(ground))))
 }
-/// Black on orange: the first line, so a report is easy to find in a long log.
-const BRAND: Style = fill(16, 208);
-/// White on dark red, far from the orange in lightness: taken out of the log.
+/// The README colours (`RED` and `INK` in `scripts/readme-visuals.py`), for the
+/// first line, so a report is easy to find in a long log.
+const BRAND: Style = Style::new()
+    .bold()
+    .fg_color(Some(anstyle::Color::Rgb(anstyle::RgbColor(
+        0x19, 0x04, 0x02,
+    ))))
+    .bg_color(Some(anstyle::Color::Rgb(anstyle::RgbColor(
+        0xff, 0x4f, 0x36,
+    ))));
+/// The nearest match for terminals that do not announce 24-bit colour.
+const BRAND_256: Style = fill(16, 203);
+/// White on dark red, darker than the brand red: taken out of the log.
 const REMOVED: Style = fill(231, 124);
 /// White on blue: a matching page exists.
 const FOUND: Style = fill(231, 25);
@@ -96,8 +106,16 @@ fn paint_quote(quote: &str, width: usize) -> String {
     lines.join("\n")
 }
 
+fn brand() -> Style {
+    match std::env::var("COLORTERM").as_deref() {
+        Ok("truecolor" | "24bit") => BRAND,
+        _ => BRAND_256,
+    }
+}
+
 /// A bar across the whole report width, with the verdict marked inside it.
 fn paint_headline(line: &str, width: usize) -> String {
+    let brand = brand();
     let mut rows = vec![String::new()];
     for (i, word) in line.split(' ').enumerate() {
         let row = rows.last_mut().expect("starts with one row");
@@ -119,9 +137,9 @@ fn paint_headline(line: &str, width: usize) -> String {
                 .find_map(|word| Some((word.trim_end_matches(':'), verdict(word)?)));
             match found.and_then(|(word, style)| Some((row.split_once(word)?, word, style))) {
                 Some(((before, after), word, style)) => {
-                    styled(BRAND, before) + &styled(style, word) + &styled(BRAND, after)
+                    styled(brand, before) + &styled(style, word) + &styled(brand, after)
                 }
-                None => styled(BRAND, &row),
+                None => styled(brand, &row),
             }
         })
         .collect();
@@ -290,15 +308,18 @@ mod tests {
         assert_eq!(sizes[..2], [40, 40], "{plain}");
     }
 
-    /// WCAG AAA asks for 7:1, AA for 4.5:1.
+    /// WCAG AA asks for 4.5:1.
     #[test]
     fn every_mark_has_strong_contrast() {
-        let light = |index: u8| {
-            let rgb = if index >= 232 {
-                [8 + 10 * (index - 232); 3]
-            } else {
-                let n = index - 16;
-                [n / 36, n / 6 % 6, n % 6].map(|c| if c == 0 { 0 } else { 55 + 40 * c })
+        let light = |color: Option<anstyle::Color>| {
+            let rgb = match color {
+                Some(anstyle::Color::Rgb(c)) => [c.0, c.1, c.2],
+                Some(anstyle::Color::Ansi256(c)) if c.0 >= 232 => [8 + 10 * (c.0 - 232); 3],
+                Some(anstyle::Color::Ansi256(c)) => {
+                    let n = c.0 - 16;
+                    [n / 36, n / 6 % 6, n % 6].map(|c| if c == 0 { 0 } else { 55 + 40 * c })
+                }
+                other => panic!("{other:?}"),
             };
             let [r, g, b] = rgb.map(|c| {
                 let c = f64::from(c) / 255.0;
@@ -310,15 +331,8 @@ mod tests {
             });
             0.2126 * r + 0.7152 * g + 0.0722 * b
         };
-        for style in [BRAND, REMOVED, FOUND, CAUTION, EMPTY] {
-            let index = |c: Option<anstyle::Color>| match c {
-                Some(anstyle::Color::Ansi256(c)) => c.0,
-                other => panic!("{other:?}"),
-            };
-            let (a, b) = (
-                light(index(style.get_fg_color())),
-                light(index(style.get_bg_color())),
-            );
+        for style in [BRAND, BRAND_256, REMOVED, FOUND, CAUTION, EMPTY] {
+            let (a, b) = (light(style.get_fg_color()), light(style.get_bg_color()));
             let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
             println!("contrast {ratio:.1}");
             assert!(ratio >= 6.0, "{ratio}");

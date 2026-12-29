@@ -257,8 +257,8 @@ A live run sends exactly these to api.exa.ai:
 The `ecosystem` search runs only when the first evidence is not `STRONG`.
 `--deep` plans three separate searches instead.
 
-At a terminal the same report is wrapped to the window, opens with an orange
-bar, and its key words are marked: dark red for removed data, blue for `STRONG`, yellow for `WEAK` or something
+At a terminal the same report is wrapped to the window, opens with a bar
+in the banner colour, and its key words are marked: dark red for removed data, blue for `STRONG`, yellow for `WEAK` or something
 missing, grey for `NONE`. Every mark is also a written word, so colour is never
 needed to read it. Pipes, agents and `NO_COLOR` get plain text; `--color
 always|never` overrides that.
