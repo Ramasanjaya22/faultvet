@@ -7,7 +7,7 @@ and common secrets on your machine, and finds the GitHub issues, releases and
 docs that mention the same error. Use it in the terminal or give it to your
 coding agent as one MCP tool.
 
-[Install](#install) · [Set up an agent](#give-it-to-your-agent) · [What leaves your machine](#privacy-boundary) · [Full manual](docs/README-full.md)
+[Website](https://faultvet.pages.dev) · [Install](#install) · [Set up an agent](#give-it-to-your-agent) · [What leaves your machine](#privacy-boundary) · [Full manual](docs/README-full.md)
 
 ## See what would be sent
 
