@@ -21,27 +21,19 @@ Authorization: Bearer not-a-real-token-8f3kQ2
 LOG
 ```
 
-```markdown
-**Dry Run** — nothing was sent.
+```text
+faultvet dry run: nothing was sent
+removed  1 local path, 1 secret
+error    ERR_MODULE_NOT_FOUND in zod (JS/TS)
+         Cannot find package 'zod'
 
-**1. Redacted**
-- 1 local path
-- 1 secret
+A live run sends exactly these to api.exa.ai:
+1  issues     GitHub issue pull request release zod ERR_MODULE_NOT_FOUND Cannot find package 'zod'
+              only on github.com
+2  ecosystem  zod ERR_MODULE_NOT_FOUND Cannot find package 'zod'
+              only on nextjs.org, vite.dev, bun.sh, nodejs.org, typescriptlang.org, stackoverflow.com
 
-**2. Signature**
-- language: JS/TS
-- error code: `ERR_MODULE_NOT_FOUND`
-- package: `zod`
-- message: `Cannot find package 'zod'`
-
-**3. Outbound queries**
-A live run sends exactly these to api.exa.ai.
-1. `[issues]` `GitHub issue pull request release zod ERR_MODULE_NOT_FOUND Cannot find package 'zod'`
-   _github.com_
-2. `[ecosystem]` `zod ERR_MODULE_NOT_FOUND Cannot find package 'zod'`
-   _nextjs.org, vite.dev, bun.sh, nodejs.org, typescriptlang.org, stackoverflow.com_
-
-_Privacy Audit: 0 network calls_
+0 network calls
 ```
 
 Without `--dry-run`, those queries go to [Exa](https://exa.ai) and you get back

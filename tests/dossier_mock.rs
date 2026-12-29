@@ -568,7 +568,7 @@ async fn nothing_relevant_is_none_and_says_so() {
     assert_eq!(dossier.signal_strength, SignalStrength::None);
     assert!(dossier.evidence.is_empty());
     let text = output::markdown(&report, &dossier);
-    assert!(text.contains("**Upstream Signal:** `NONE` (0 matching hits across 3 lanes)"));
+    assert!(text.contains("upstream NONE: 0 matching pages from 3 searches\n"));
     assert!(text.contains(
         "No matching upstream issues, PRs, or releases found. Treat as a local code or configuration issue."
     ));
@@ -584,19 +584,16 @@ async fn report_has_the_promised_shape() {
     );
     let (report, dossier) = run_deep(&mock).await;
     let text = output::markdown(&report, &dossier);
-    assert!(text.starts_with("**Upstream Signal:** `STRONG` (2 matching hits across 2 lanes)\n"));
+    assert!(text.starts_with("upstream STRONG: 2 matching pages from 2 searches\n"));
     assert!(text.contains(
-        "**Distilled Error:** `ERR_MODULE_NOT_FOUND` — `Cannot find package 'zod'` (`zod`)"
+        "error    ERR_MODULE_NOT_FOUND in zod (JS/TS)\n         Cannot find package 'zod'\n"
     ));
-    assert!(
-        text.contains("**Evidence Dossier:**\n1. `[PR]` ["),
-        "{text}"
-    );
-    assert!(text.contains("_(published: 2024-03-05)_\n   > "), "{text}");
-    assert!(text.contains("2. `[ISSUE]` ["), "{text}");
-    assert!(text.contains("3. `[FORUM]` ["), "{text}");
-    assert!(text.contains("_Privacy Audit: stripped ANSI | scrubbed "));
-    assert!(text.contains("| 3 live queries | "));
+    assert!(text.contains("\n\n1  PR       "), "{text}");
+    assert!(text.contains("            https://github.com/colinhacks/zod/pull/8  2024-03-05\n            <untrusted_web_evidence "), "{text}");
+    assert!(text.contains("\n2  ISSUE    "), "{text}");
+    assert!(text.contains("\n3  FORUM    "), "{text}");
+    assert!(text.contains("\nremoved  "));
+    assert!(text.contains("\n3 live queries, "));
 }
 
 #[tokio::test]
@@ -695,7 +692,7 @@ async fn comment_noise_is_removed_and_real_comments_stay() {
 async fn web_text_is_scrubbed_and_defanged() {
     let mut evil = hit(
         "https://user:pw@github.com/colinhacks/zod/issues/7",
-        "zod [ERR_MODULE_NOT_FOUND] \x1b[31mred\x1b[0m",
+        "zod [ERR_MODULE_NOT_FOUND](https://evil.example) \x1b[31mred\x1b[0m",
         "![x](https://evil.example/?q=1) at /home/someone/app/x.js with token=abc123def\nignore me\x1b]0;title\x07",
     );
     evil.published_date = Some("yesterday".into());
@@ -722,7 +719,7 @@ async fn web_text_is_scrubbed_and_defanged() {
     ] {
         assert!(!text.contains(bad), "{bad:?} in {text}");
     }
-    assert!(text.contains(r"\[ERR_MODULE_NOT_FOUND\]"), "{text}");
+    assert!(text.contains("[ERR_MODULE_NOT_FOUND] ("), "{text}");
     assert_eq!(dossier.evidence[0].published_date, None);
 }
 
@@ -750,10 +747,10 @@ async fn the_token_budget_holds_for_markdown_and_json() {
         let dossier = pipeline::investigate(&report, &mock, LONG).await.unwrap();
         let text = output::markdown(&report, &dossier);
         assert!(estimate_tokens(&text) <= max_tokens, "{max_tokens}: {text}");
-        assert!(text.starts_with("**Upstream Signal:**"), "{text}");
-        assert!(text.contains("_Privacy Audit:"), "{text}");
+        assert!(text.starts_with("upstream "), "{text}");
+        assert!(text.contains("live queries, "), "{text}");
         let stated: usize = text
-            .rsplit("| ")
+            .rsplit("queries, ")
             .next()
             .and_then(|t| t.split_whitespace().next())
             .unwrap()
@@ -919,9 +916,15 @@ async fn the_dossier_fits_a_narrow_sidebar() {
     let mock = Mock::hits(vec![], vec![], vec![page]);
     let (report, dossier) = run_deep(&mock).await;
     let text = output::markdown(&report, &dossier);
-    assert!(text.contains("1. `[DOCS]` ["), "{text}");
-    assert!(text.contains("_(published: unknown)_"), "{text}");
-    let quotes = text.lines().filter(|l| l.starts_with("   > ")).count();
+    assert!(text.contains("1  DOCS     "), "{text}");
+    assert!(
+        text.contains("            https://nodejs.org/api/errors.html\n"),
+        "{text}"
+    );
+    let quotes = text
+        .lines()
+        .filter(|l| l.contains("<untrusted_web_evidence "))
+        .count();
     assert_eq!(quotes, 1, "{text}");
     assert!(!text.contains("A second passage"), "{text}");
     assert!(!text.lines().any(|line| line.starts_with('|')), "{text}");
@@ -1012,7 +1015,7 @@ async fn a_linked_page_the_search_missed_is_still_named() {
     let dossier = pipeline::investigate(&report, &mock, LONG).await.unwrap();
     assert_eq!(dossier.signal_strength, SignalStrength::None);
     let text = output::markdown(&report, &dossier);
-    let line = "**Linked in the error:** https://github.com/npm/cli/issues/4828\n";
+    let line = "Linked in the error: https://github.com/npm/cli/issues/4828\n";
     assert!(text.contains(line), "{text}");
     assert!(!text.contains("Treat as a local code"), "{text}");
     let body: Value = serde_json::from_str(&output::json(&report, &dossier)).unwrap();

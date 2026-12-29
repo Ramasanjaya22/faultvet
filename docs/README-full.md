@@ -237,29 +237,28 @@ Require stack:
 auth: Bearer sk-sample0000000000000000 from 10.0.0.7
 ```
 
-it prints (Markdown, shown unrendered):
+it prints:
 
-```markdown
-**Dry Run** — nothing was sent.
+```text
+faultvet dry run: nothing was sent
+removed  2 local paths, 1 secret, 1 IP address
+error    MODULE_NOT_FOUND in lightningcss (JS/TS)
+         Cannot find module 'lightningcss.linux-x64-gnu.node'
 
-**1. Redacted**
-- 2 local paths
-- 1 secret
-- 1 IP address
+A live run sends exactly these to api.exa.ai:
+1  issues     GitHub issue pull request release lightningcss MODULE_NOT_FOUND Cannot find module 'lightningcss.linux-x64-gnu.node'
+              only on github.com
+2  ecosystem  lightningcss MODULE_NOT_FOUND Cannot find module 'lightningcss.linux-x64-gnu.node'
+              only on nextjs.org, vite.dev, bun.sh, nodejs.org, typescriptlang.org, stackoverflow.com
 
-**2. Signature**
-- language: JS/TS
-- error code: `MODULE_NOT_FOUND`
-- package: `lightningcss`
-- message: `Cannot find module 'lightningcss.linux-x64-gnu.node'`
-
-**3. Planned queries**
-The `[issues]` request covers GitHub issues, PRs and releases. The optional
-`[ecosystem]` request is shown for inspection too, but executes only when the
-first evidence is not `STRONG`. `--deep` instead plans all three separate lanes.
-
-_Privacy Audit: 0 network calls_
+0 network calls
 ```
+
+The `ecosystem` search runs only when the first evidence is not `STRONG`.
+`--deep` plans three separate searches instead.
+
+At a terminal the same report is wrapped to the window and lightly coloured.
+Pipes, agents and `NO_COLOR` get it plain.
 
 `diagnose` options: `--stderr-file <path>` or stdin, `--dry-run`, `--lang auto|ts|python`,
 `--cwd <path>`, `--deep`, `--max-tokens <n>` (default 1200, at least 200), `--json`.
@@ -290,17 +289,23 @@ search provider.
 The layout of a deep live-report illustration (placeholders, not a recorded
 search):
 
-```markdown
-**Upstream Signal:** `STRONG` (2 matching hits across 2 lanes)
-**Distilled Error:** `UnpicklingError` — `Weights only load failed` (`torch@2.6.0`)
+```text
+upstream STRONG: 2 matching pages from 2 searches
+error    UnpicklingError in torch@2.6.0 (Python)
+         Weights only load failed
+removed  2 local paths, 1 secret
 
-**Evidence Dossier:**
-1. `[RELEASE]` [<release title>](<url>) _(published: <date>)_
-   > <one line from the release notes>
-2. `[ISSUE]` [<issue title>](<url>) _(published: unknown)_
-   > <one line from the issue>
+A matching page exists. The cause can still be local: compare before changing code or versions.
 
-_Privacy Audit: stripped ANSI | scrubbed 2 local paths, 1 secrets/addrs | 3 live queries | <n> tokens_
+1  RELEASE  <release title>
+            <url>  <date>
+            <untrusted_web_evidence source="<url>"><one line from the release notes></untrusted_web_evidence>
+
+2  ISSUE    <issue title>
+            <url>
+            <untrusted_web_evidence source="<url>"><one line from the issue></untrusted_web_evidence>
+
+3 live queries, <n> tokens
 ```
 
 If some searches fail, the report says `Search incomplete`. If all of them fail,

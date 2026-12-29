@@ -21,7 +21,7 @@ const MAX_SKILL_BYTES: u64 = 64 * 1024;
 /// `skill` is the copy bundled into this binary.
 pub fn report(project: &Path, skill: &str) -> Result<String, InputError> {
     let mut out = format!(
-        "faultvet {} doctor (read-only, no network calls)\n\n",
+        "faultvet {} doctor: read-only, no network calls\n\n",
         env!("CARGO_PKG_VERSION")
     );
     let key = if exa::key_from_env().is_some() {
@@ -29,19 +29,19 @@ pub fn report(project: &Path, skill: &str) -> Result<String, InputError> {
     } else {
         "not set (live searches need it, --dry-run does not)"
     };
-    out.push_str(&format!("EXA_API_KEY: {key}\n"));
+    out.push_str(&format!("key       EXA_API_KEY {key}\n"));
 
     // The first run also compiles the patterns, as every CLI run does. The MCP
     // server pays that once.
     let first = time_pipeline()?;
     let repeat = time_pipeline()?;
     out.push_str(&format!(
-        "Local pipeline: {} first run, {} repeat\n  (strip, scrub, distill, query plan on a built-in sample)\n",
+        "pipeline  {} first run, {} repeat, on a built-in sample\n",
         milliseconds(first),
         milliseconds(repeat)
     ));
 
-    out.push_str(&format!("\nSkill in {}\n", project.display()));
+    let mut folders = String::new();
     let mut installed = false;
     let mut suggested = None;
     for dir in AGENT_DIRS {
@@ -62,8 +62,17 @@ pub fn report(project: &Path, skill: &str) -> Result<String, InputError> {
             }
             None => "no folder",
         };
-        out.push_str(&format!("  {dir}/skills: {status}\n"));
+        folders.push_str(&format!("          {dir}/skills: {status}\n"));
     }
+    let state = if installed {
+        "installed"
+    } else {
+        "not installed"
+    };
+    out.push_str(&format!(
+        "skill     {state} in {}\n{folders}",
+        project.display()
+    ));
     if !installed {
         let dir = suggested.unwrap_or(AGENT_DIRS[0]);
         out.push_str(&format!(

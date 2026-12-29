@@ -12,6 +12,7 @@ pub mod doctor;
 pub mod dossier;
 pub mod mcp;
 pub mod output;
+pub mod paint;
 pub mod pipeline;
 pub mod run;
 pub mod scrub;

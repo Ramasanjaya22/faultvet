@@ -118,7 +118,7 @@ printf "Error: Cannot find package 'zod' imported from /home/demo/app/src/x.mjs\
 ```
 
 `doctor` is read-only, makes no network calls, and never prints the API key's
-value. The dry run must print `**Dry Run** — nothing was sent.` and a redacted
+value. The dry run must print `faultvet dry run: nothing was sent` and a redacted
 local path.
 
 ## 3. Configure the MCP server
@@ -243,7 +243,7 @@ the two locations above cover all three agents.
    - OpenCode: `opencode mcp list`
 3. Restart or reload the agent so it picks up the MCP config and skill.
 4. Ask the agent to call `diagnose_error` with `dry_run: true` and a sample
-   third-party error. Expect a `**Dry Run**` result and `_Privacy Audit: 0 network calls_`.
+   third-party error. Expect a `faultvet dry run` result ending in `0 network calls`.
    Do not use a real customer log for this smoke test.
 5. Report to the user: installed binary path and version, config file(s)
    changed, skill path(s), and whether `EXA_API_KEY` was detected (never its

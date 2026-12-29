@@ -90,6 +90,17 @@ pub fn run(
     }
 }
 
+/// The path as one shell argument, safe to copy.
+fn shell_word(path: &Path) -> String {
+    let text = path.display().to_string();
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-".contains(c);
+    if text.chars().all(plain) {
+        text
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
 fn save_failure(out: &Path, ended: &Ended) {
     let chosen = if ended.stderr.total() == 0 {
         &ended.stdout
@@ -115,6 +126,11 @@ fn save_failure(out: &Path, ended: &Ended) {
     match save(&out, text.as_bytes()) {
         Err(error) => note(format_args!(
             "faultvet: could not save log (child exit status unchanged): {error}"
+        )),
+        Ok(()) if crate::paint::width(&std::io::stderr()).is_some() => note(format_args!(
+            "\n\u{1b}[1mfaultvet saved the failure\u{1b}[0m\n\u{1b}[2mlog    \u{1b}[0m{}\n\u{1b}[2mnext   \u{1b}[0mfaultvet diagnose --dry-run --stderr-file {}",
+            out.display(),
+            shell_word(&out)
         )),
         Ok(()) => note(format_args!(
             "[faultvet] Saved failure log tail to {}. Pass stderr_file=\"{}\" to diagnose_error.",

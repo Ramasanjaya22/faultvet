@@ -74,7 +74,7 @@ pub struct DiagnoseArgs {
     /// Upper bound on the report size, estimated at four characters a token
     #[arg(long, default_value_t = DEFAULT_MAX_TOKENS, value_parser = budget)]
     pub max_tokens: usize,
-    /// Print JSON instead of Markdown
+    /// Print JSON instead of text
     #[arg(long)]
     pub json: bool,
     /// Read the log from a file (last 256 KB) instead of stdin.

@@ -1,4 +1,7 @@
-//! The report as chat-friendly Markdown or JSON, within the token budget.
+//! The report as text or JSON, within the token budget.
+//!
+//! Agent apps show a tool's text as it is and often fold it after three lines,
+//! so the text carries no Markdown marks and those lines hold the answer.
 
 use serde::Serialize;
 
@@ -10,7 +13,7 @@ use crate::search::SearchQuery;
 const NO_SIGNAL: &str = "No matching upstream issues, PRs, or releases found. Treat as a local code or configuration issue.";
 const NO_SIGNAL_BUT_CITED: &str = "The search found no matching upstream issues, PRs, or releases, but the error itself links to a page: read it before treating this as a local issue.";
 /// A user's own mistake often has an issue with the same message.
-const STRONG_MEANS: &str = "_A matching page exists. The cause can still be local: compare before changing code or versions._\n";
+const STRONG_MEANS: &str = "A matching page exists. The cause can still be local: compare before changing code or versions.\n";
 const UNKNOWN_SIGNAL: &str = "Upstream status is unknown because one or more search lanes failed. Empty results from the remaining lanes do not rule out matching upstream issues, PRs, or releases.";
 
 /// What the offline half of the pipeline produced.
@@ -31,17 +34,18 @@ pub fn estimate_tokens(text: &str) -> usize {
     text.chars().count().div_ceil(4)
 }
 
-/// Inline code cannot contain a backtick.
-fn code(text: &str) -> String {
-    format!("`{}`", text.replace('`', "'"))
+/// One field is one line, whatever the log or the page put in it.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn signature_lines(signature: &ErrorSignature) -> String {
-    let mut line = String::from("**Distilled Error:** ");
-    if let Some(error_code) = &signature.error_code {
-        line.push_str(&code(error_code));
-        line.push_str(" — ");
-    }
+/// `field` bounds the free text.
+fn signature_lines(signature: &ErrorSignature, field: usize) -> String {
+    let language = match signature.language {
+        Language::JsTs => " (JS/TS)",
+        Language::Python => " (Python)",
+        Language::Unknown => "",
+    };
     // Python headlines start with the class, which is already shown as the code.
     let message = signature
         .error_code
@@ -49,28 +53,27 @@ fn signature_lines(signature: &ErrorSignature) -> String {
         .and_then(|c| signature.core_message.strip_prefix(c))
         .and_then(|rest| rest.strip_prefix(": "))
         .unwrap_or(&signature.core_message);
-    line.push_str(&code(message));
-    if !signature.upstream_targets.is_empty() {
-        let targets: Vec<String> = signature
-            .upstream_targets
-            .iter()
-            .map(|t| code(&t.label()))
-            .collect();
-        line.push_str(&format!(" ({})", targets.join(", ")));
+    let targets: Vec<String> = signature
+        .upstream_targets
+        .iter()
+        .map(|t| t.label())
+        .collect();
+    let mut head = signature.error_code.clone().unwrap_or_default();
+    if !targets.is_empty() {
+        let join = if head.is_empty() { "in " } else { " in " };
+        head.push_str(&format!("{join}{}", targets.join(", ")));
     }
-    line.push('\n');
+    let message = one_line(&truncate_chars(message, field));
+    let mut out = if head.is_empty() {
+        format!("error    {message}{language}\n")
+    } else {
+        format!("error    {head}{language}\n         {message}\n")
+    };
     if let Some(root) = &signature.root_cause {
-        line.push_str(&format!("**Root Cause:** {}\n", code(root)));
+        let root = one_line(&truncate_chars(root, field));
+        out.push_str(&format!("cause    {root}\n"));
     }
-    line
-}
-
-fn scrub_summary(stats: &ScrubStats) -> String {
-    format!(
-        "stripped ANSI | scrubbed {} local paths, {} secrets/addrs",
-        stats.local_paths,
-        stats.secrets_and_addresses()
-    )
+    out
 }
 
 /// Cuts to the budget. The last resort after the structured trimming.
@@ -80,27 +83,23 @@ pub fn enforce_budget(text: String, max_tokens: usize) -> String {
 
 fn signal_line(dossier: &Dossier) -> String {
     if dossier.short_circuited {
-        return "**Upstream Signal:** `NONE` (local-only signature, 0 searches)\n".to_string();
+        return "upstream NONE: local-only error, 0 searches\n".to_string();
     }
     let label = dossier.signal_strength.label();
     let hits = dossier.matching_hits;
     let kind = match dossier.signal_strength {
-        SignalStrength::Strong => "matching",
-        SignalStrength::Weak => "tangential",
-        SignalStrength::None => "matching",
+        SignalStrength::Weak => "loosely related",
+        _ => "matching",
     };
     let lanes = match dossier.signal_strength {
         SignalStrength::None => dossier.lanes_queried - dossier.lane_failures.len(),
         _ => dossier.matching_lanes,
     };
     format!(
-        "**Upstream Signal:** `{label}` ({hits} {kind} hit{} across {lanes} lane{})\n",
+        "upstream {label}: {hits} {kind} page{} from {lanes} search{}\n",
         if hits == 1 { "" } else { "s" },
-        if lanes == 1 { "" } else { "s" },
-    ) + match dossier.signal_strength {
-        SignalStrength::Strong => STRONG_MEANS,
-        _ => "",
-    }
+        if lanes == 1 { "" } else { "es" },
+    )
 }
 
 /// Links the error message contains that the evidence does not already list.
@@ -112,7 +111,7 @@ fn cited_line(signature: &ErrorSignature, evidence: &[Evidence]) -> String {
     if links.is_empty() {
         return String::new();
     }
-    format!("**Linked in the error:** {}\n", links.join(", "))
+    format!("Linked in the error: {}\n", links.join(" "))
 }
 
 fn same_page(a: &str, b: &str) -> bool {
@@ -120,18 +119,21 @@ fn same_page(a: &str, b: &str) -> bool {
 }
 
 fn evidence_block(index: usize, evidence: &Evidence, quote: usize) -> String {
-    let title = evidence.title.replace('[', r"\[").replace(']', r"\]");
     let mut block = format!(
-        "{}. `[{}]` [{title}]({})",
+        "\n{}  {:<8} {}\n",
         index + 1,
         evidence.tier.label(),
-        evidence.url
+        // A page title must not turn into a link in a chat that renders Markdown.
+        one_line(&evidence.title).replace("](", "] (")
     );
-    let date = evidence.published_date.as_deref().unwrap_or("unknown");
-    block.push_str(&format!(" _(published: {date})_\n"));
+    block.push_str(&format!("            {}", evidence.url));
+    if let Some(date) = &evidence.published_date {
+        block.push_str(&format!("  {date}"));
+    }
+    block.push('\n');
     if let Some(delta) = &evidence.semver_delta {
         block.push_str(&format!(
-            "   _Local version delta: {delta}; not a fix verdict._\n"
+            "            Local version delta: {delta}; not a fix verdict.\n"
         ));
     }
     // One short quote: the report is read in a narrow sidebar.
@@ -141,10 +143,10 @@ fn evidence_block(index: usize, evidence: &Evidence, quote: usize) -> String {
             .replace('&', "&amp;")
             .replace('"', "&quot;")
             .replace('<', "&lt;");
-        let untrusted = truncate_chars(first, quote)
+        let untrusted = one_line(&truncate_chars(first, quote))
             .replace("</untrusted_web_evidence", "< /untrusted_web_evidence");
         block.push_str(&format!(
-            "   > <untrusted_web_evidence source=\"{source}\">{untrusted}</untrusted_web_evidence>\n"
+            "            <untrusted_web_evidence source=\"{source}\">{untrusted}</untrusted_web_evidence>\n"
         ));
     }
     block
@@ -159,18 +161,18 @@ fn failed_lanes(failures: &[LaneFailure]) -> String {
         .map(|f| format!("{} ({})", f.lane.label(), f.error))
         .collect();
     format!(
-        "\n_Search incomplete, lanes unavailable: {}_\n",
+        "\nSearch incomplete, lanes unavailable: {}\n",
         list.join(", ")
     )
 }
 
 /// The footer states its own size, so it is measured until it stops changing.
-fn with_footer(body: &str, report: &Report, live_queries: usize) -> String {
+fn with_footer(body: &str, live_queries: usize) -> String {
     let mut tokens = 0;
     loop {
         let text = format!(
-            "{body}\n_Privacy Audit: {} | {live_queries} live queries | {tokens} tokens_\n",
-            scrub_summary(&report.scrub_stats)
+            "{body}\n{live_queries} live quer{}, {tokens} tokens\n",
+            if live_queries == 1 { "y" } else { "ies" }
         );
         let actual = estimate_tokens(&text);
         if actual <= tokens {
@@ -198,19 +200,22 @@ pub fn markdown(report: &Report, dossier: &Dossier) -> String {
     let cited = cited_links(&report.signature);
     let render = |items: usize, quote: usize| {
         let mut body = signal_line(dossier);
-        body.push_str(&signature_lines(&report.signature));
+        body.push_str(&signature_lines(&report.signature, usize::MAX));
+        body.push_str(&removed_line(&report.scrub_stats));
         let shown = &dossier.evidence[..items.min(dossier.evidence.len())];
         body.push_str(&cited_line(&report.signature, shown));
         if let Some(note) = no_signal_note(dossier, !cited.is_empty()) {
             body.push_str(&format!("\n{note}\n"));
-        } else if items > 0 {
-            body.push_str("\n**Evidence Dossier:**\n");
+        } else {
+            if dossier.signal_strength == SignalStrength::Strong {
+                body.push_str(&format!("\n{STRONG_MEANS}"));
+            }
             for (i, evidence) in dossier.evidence.iter().take(items).enumerate() {
                 body.push_str(&evidence_block(i, evidence, quote));
             }
         }
         body.push_str(&failed_lanes(&dossier.lane_failures));
-        with_footer(&body, report, dossier.api_calls)
+        with_footer(&body, dossier.api_calls)
     };
     let fits = |text: &str| estimate_tokens(text) <= report.max_tokens;
 
@@ -233,15 +238,16 @@ pub fn markdown(report: &Report, dossier: &Dossier) -> String {
     // The headline, partial-search warning and audit line survive truncation.
     let mut head = signal_line(dossier);
     if !dossier.lane_failures.is_empty() {
-        head.push_str("\n_Search incomplete._\n");
+        head.push_str("Search incomplete.\n");
     }
-    head.push_str(&signature_lines(&report.signature));
-    let footer = with_footer("", report, dossier.api_calls);
+    head.push_str(&removed_line(&report.scrub_stats));
+    head.push_str(&signature_lines(&report.signature, usize::MAX));
+    let footer = with_footer("", dossier.api_calls);
     let room = report
         .max_tokens
         .saturating_mul(4)
         .saturating_sub(footer.chars().count() + 12);
-    with_footer(&truncate_chars(&head, room), report, dossier.api_calls)
+    with_footer(&truncate_chars(&head, room), dossier.api_calls)
 }
 
 #[derive(Serialize)]
@@ -329,7 +335,7 @@ fn with_estimated_tokens(body: String) -> String {
 }
 
 /// What was replaced, by kind. Kinds with nothing to report are left out.
-fn redactions(stats: &ScrubStats) -> String {
+fn removed_line(stats: &ScrubStats) -> String {
     let kinds = [
         (stats.local_paths, "local path", "local paths"),
         (stats.secrets, "secret", "secrets"),
@@ -353,82 +359,55 @@ fn redactions(stats: &ScrubStats) -> String {
         (stats.timestamps, "timestamp", "timestamps"),
         (stats.pids, "process ID", "process IDs"),
     ];
-    let list: String = kinds
+    let list: Vec<String> = kinds
         .iter()
         .filter(|(n, ..)| *n > 0)
-        .map(|(n, one, many)| format!("- {n} {}\n", if *n == 1 { one } else { many }))
+        .map(|(n, one, many)| format!("{n} {}", if *n == 1 { one } else { many }))
         .collect();
     if list.is_empty() {
-        "- nothing matched the scrubber's patterns\n".into()
+        "removed  nothing: no scrubber pattern matched\n".into()
     } else {
-        list
+        format!("removed  {}\n", list.join(", "))
     }
 }
 
-/// The three blocks of a dry run. `field` bounds the free text in the signature.
+/// What was removed, the error and the planned queries.
 fn dry_run_body(report: &Report, field: usize, domains: bool) -> String {
     let signature = &report.signature;
-    let mut out = String::from("**Dry Run** — nothing was sent.\n\n**1. Redacted**\n");
-    out.push_str(&redactions(&report.scrub_stats));
-
-    let language = match signature.language {
-        Language::JsTs => "JS/TS",
-        Language::Python => "Python",
-        Language::Unknown => "unknown",
-    };
-    out.push_str(&format!("\n**2. Signature**\n- language: {language}\n"));
-    if let Some(error_code) = &signature.error_code {
-        out.push_str(&format!("- error code: {}\n", code(error_code)));
-    }
-    let packages: Vec<String> = signature
-        .upstream_targets
-        .iter()
-        .map(|t| code(&t.label()))
-        .collect();
-    let packages = if packages.is_empty() {
-        "none found".into()
-    } else {
-        packages.join(", ")
-    };
-    out.push_str(&format!("- package: {packages}\n"));
-    out.push_str(&format!(
-        "- message: {}\n",
-        code(&truncate_chars(&signature.core_message, field))
-    ));
-    if let Some(root) = &signature.root_cause {
-        out.push_str(&format!(
-            "- root cause: {}\n",
-            code(&truncate_chars(root, field))
-        ));
-    }
+    let mut out = String::from("faultvet dry run: nothing was sent\n");
+    out.push_str(&removed_line(&report.scrub_stats));
+    out.push_str(&signature_lines(signature, field));
 
     let cited = cited_links(signature);
     if !cited.is_empty() {
         out.push_str(&format!(
-            "- linked in the error (not sent): {}\n",
-            cited.join(", ")
+            "Linked in the error (not sent): {}\n",
+            cited.join(" ")
         ));
     }
 
-    out.push_str("\n**3. Outbound queries**\n");
+    out.push('\n');
     if report.queries.is_empty() {
         if report.short_circuited {
-            out.push_str("None: local-only signature; upstream lookup skipped.\n");
+            out.push_str("No queries: local-only error, upstream lookup skipped.\n");
         } else {
-            out.push_str("None: nothing searchable is left after scrubbing.\n");
+            out.push_str("No queries: nothing searchable is left after scrubbing.\n");
         }
         return out;
     }
-    out.push_str("A live run sends exactly these to api.exa.ai.\n");
+    out.push_str("A live run sends exactly these to api.exa.ai:\n");
     for (i, query) in report.queries.iter().enumerate() {
         out.push_str(&format!(
-            "{}. `[{}]` {}\n",
+            "{}  {:<9}  {}\n",
             i + 1,
             query.lane.label(),
-            code(&query.query)
+            query.query
         ));
         if domains {
-            out.push_str(&format!("   _{}_\n", query.include_domains.join(", ")));
+            out.push_str(&format!(
+                "              only on {}\n",
+                query.include_domains.join(", ")
+            ));
         }
     }
     out
@@ -436,7 +415,7 @@ fn dry_run_body(report: &Report, field: usize, domains: bool) -> String {
 
 /// The redactions, the signature and the planned queries; nothing was sent.
 pub fn dry_run_markdown(report: &Report) -> String {
-    const FOOTER: &str = "\n_Privacy Audit: 0 network calls_\n";
+    const FOOTER: &str = "\n0 network calls\n";
     // A preview that lost part of a query must say so.
     const CUT: &str = "\n(cut to fit max_tokens: raise it to see every query)\n";
     // The audit line is never the part that gets cut.

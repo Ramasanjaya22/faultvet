@@ -141,9 +141,9 @@ fn dry_run_call_returns_signature_and_queries() {
     let result = &replies[0]["result"];
     assert_eq!(result["isError"], false);
     let text = text(&replies[0]);
-    assert!(text.contains("_Privacy Audit: 0 network calls_"), "{text}");
+    assert!(text.contains("0 network calls"), "{text}");
     assert!(text.contains("ERR_MODULE_NOT_FOUND"), "{text}");
-    for lane in ["[issues]", "[ecosystem]"] {
+    for lane in ["1  issues ", "2  ecosystem "] {
         assert!(text.contains(lane), "{text}");
     }
     assert!(!text.contains("[changes]"), "{text}");
@@ -191,7 +191,7 @@ fn stderr_file_and_deep_mode_return_markdown_and_structured_json() {
     )]);
     let result = &replies[0]["result"];
     assert_eq!(result["isError"], false);
-    assert!(text(&replies[0]).starts_with("**Dry Run**"));
+    assert!(text(&replies[0]).starts_with("faultvet dry run: nothing was sent\nremoved  "));
     let structured = &result["structuredContent"];
     assert!(structured.is_object());
     assert!(structured["signature"].is_object());
@@ -462,8 +462,8 @@ fn doctor_reports_the_setup_without_the_key_or_any_write() {
     };
 
     let text = doctor(None);
-    assert!(text.contains("EXA_API_KEY: not set"), "{text}");
-    assert!(text.contains("Local pipeline: "), "{text}");
+    assert!(text.contains("EXA_API_KEY not set"), "{text}");
+    assert!(text.contains("pipeline  "), "{text}");
     assert!(text.contains(".claude/skills: not installed"), "{text}");
     assert!(text.contains(".agents/skills: no folder"), "{text}");
     assert!(
@@ -475,11 +475,11 @@ fn doctor_reports_the_setup_without_the_key_or_any_write() {
 
     let secret = "not-a-real-key-0123456789";
     let text = doctor(Some(secret));
-    assert!(text.contains("EXA_API_KEY: set\n"), "{text}");
+    assert!(text.contains("EXA_API_KEY set\n"), "{text}");
     assert!(!text.contains(secret), "{text}");
     // A config reference that no client expanded is not a key.
     let text = doctor(Some("${EXA_API_KEY}"));
-    assert!(text.contains("EXA_API_KEY: not set"), "{text}");
+    assert!(text.contains("EXA_API_KEY not set"), "{text}");
 
     let file = folder.join("SKILL.md");
     std::fs::write(&file, include_str!("../skills/faultvet/SKILL.md")).unwrap();
@@ -504,11 +504,9 @@ fn a_dry_run_has_three_blocks_and_keeps_its_audit_line() {
             text.find(part)
                 .unwrap_or_else(|| panic!("no {part:?} in {text}"))
         };
-        assert!(at("**1. Redacted**") < at("**2. Signature**"));
-        assert!(at("**2. Signature**") < at("**3. Outbound queries**"));
-        assert!(text
-            .trim_end()
-            .ends_with("_Privacy Audit: 0 network calls_"));
+        assert!(at("removed  ") < at("error    "));
+        assert!(at("error    ") < at("sends exactly these"));
+        assert!(text.trim_end().ends_with("0 network calls"));
         assert!(text.chars().count() <= budget.parse::<usize>().unwrap() * 4 + 1);
         assert!(!text.lines().any(|line| line.starts_with('|')), "{text}");
     }
@@ -530,4 +528,13 @@ fn a_missing_key_is_two_lines_that_offer_the_dry_run() {
         "{}",
         text(&replies[0])
     );
+}
+
+/// Agents and pipes must never see colour codes.
+#[test]
+fn a_pipe_gets_no_colour_codes() {
+    for args in [&["diagnose", "--dry-run"][..], &["doctor"]] {
+        let output = run(args, LOG.as_bytes());
+        assert!(!output.stdout.is_empty() && !output.stdout.contains(&0x1b));
+    }
 }

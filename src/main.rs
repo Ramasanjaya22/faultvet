@@ -6,7 +6,7 @@ use clap::Parser;
 
 use faultvet::cli::{Cli, Client, Command, DiagnoseArgs};
 use faultvet::pipeline::{self, Request};
-use faultvet::{capture, client_config, doctor, mcp};
+use faultvet::{capture, client_config, doctor, mcp, paint};
 
 fn main() -> ExitCode {
     match run(Cli::parse()) {
@@ -29,7 +29,7 @@ fn run(cli: Cli) -> Result<()> {
                 Some(dir) => dir,
                 None => std::env::current_dir().context("reading the current directory")?,
             };
-            emit(&doctor::report(&project, SKILL)?)
+            show(&doctor::report(&project, SKILL)?)
         }
         Some(Command::Run {
             out,
@@ -92,7 +92,11 @@ fn diagnose(args: DiagnoseArgs) -> Result<()> {
         deep: args.deep,
     };
     let text = runtime()?.block_on(pipeline::diagnose(&request, args.dry_run, args.json))?;
-    emit(&text)
+    if args.json {
+        emit(&text)
+    } else {
+        show(&text)
+    }
 }
 
 fn run_command(
@@ -122,6 +126,14 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
         .enable_all()
         .build()
         .context("starting the async runtime")
+}
+
+/// A report: painted at a terminal, plain for agents, pipes and `NO_COLOR`.
+fn show(text: &str) -> Result<()> {
+    match paint::width(&io::stdout()) {
+        Some(width) => emit(&paint::paint(text, width)),
+        None => emit(text),
+    }
 }
 
 fn emit(text: &str) -> Result<()> {
