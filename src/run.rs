@@ -129,7 +129,7 @@ fn save_failure(out: &Path, ended: &Ended) {
             "faultvet: could not save log (child exit status unchanged): {error}"
         )),
         Ok(()) if painted.is_some() => note(format_args!(
-            "\n{}log    {}\nnext   faultvet diagnose --dry-run --stderr-file {}",
+            "\n{}\n  log   {}\n  next  faultvet diagnose --dry-run --stderr-file {}",
             crate::paint::paint("faultvet saved the failure", painted.unwrap_or(80)),
             out.display(),
             shell_word(&out)

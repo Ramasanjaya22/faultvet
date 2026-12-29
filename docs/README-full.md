@@ -257,10 +257,11 @@ A live run sends exactly these to api.exa.ai:
 The `ecosystem` search runs only when the first evidence is not `STRONG`.
 `--deep` plans three separate searches instead.
 
-At a terminal the same report is wrapped to the window, opens with a bar
-in the banner colour, and its key words are marked: dark red for removed data, blue for `STRONG`, yellow for `WEAK` or something
-missing, grey for `NONE`. Every mark is also a written word, so colour is never
-needed to read it. Pipes, agents and `NO_COLOR` get plain text; `--color
+At a terminal the same report is wrapped to the window. The crash is a solid
+block in the banner colour, and what was removed shows as holes in it. The strip
+under the block is the verdict: blue for `STRONG`, yellow for `WEAK`, grey for
+`NONE`, dark when nothing was searched. Every colour is also a written word, so
+colour is never needed to read it. Pipes, agents and `NO_COLOR` get plain text; `--color
 always|never` overrides that.
 
 `diagnose` options: `--stderr-file <path>` or stdin, `--dry-run`, `--lang auto|ts|python`,
