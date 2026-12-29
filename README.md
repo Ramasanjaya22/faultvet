@@ -21,6 +21,15 @@ Authorization: Bearer not-a-real-token-8f3kQ2
 LOG
 ```
 
+In a terminal it looks like this:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cli-dark.png">
+  <img alt="faultvet dry run in a terminal. A red block shows ERR_MODULE_NOT_FOUND in zod, with 1 local path and 1 secret removed. Below it are the two searches a live run would send, and 0 network calls." src="docs/assets/cli-light.png" width="100%">
+</picture>
+
+Agents and pipes get the same report as plain text:
+
 ```text
 faultvet dry run: nothing was sent
 removed  1 local path, 1 secret
