@@ -15,7 +15,7 @@
 @font-face{font-family:Mono;src:url(mono-Bold.woff2) format("woff2");font-weight:700;font-display:swap}
 /* Sans explains. Mono is only for logs, searches and commands.
    --col is the one line every right-hand column starts on. */
-:root{--red:#ff4f36;--ink:#190402;--pale:#ffcdc4;--pad:clamp(20px,3.4vw,64px);--col:57%;--s:0;
+:root{--red:#ff4f36;--ink:#190402;--pale:#ffcdc4;--pad:clamp(20px,3.4vw,64px);--col:57%;--s:0;--out:cubic-bezier(.23,1,.32,1);
   --mono:Mono,ui-monospace,monospace;--log:clamp(14px,1.05vw,17px);--gap:clamp(72px,8vw,136px)}
 *{box-sizing:border-box;margin:0}
 html{background:var(--ink);color-scheme:dark;overflow-x:clip;-webkit-text-size-adjust:100%}
@@ -53,7 +53,7 @@ code{font-size:.94em}
 .small{font-size:var(--log);line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
 .error{margin-top:10px;font:700 min(2.95vw,5.4cqh)/1.12 var(--mono);letter-spacing:-.02em;white-space:pre-line}
 .there .error,.there h2,.found{color:var(--red)}
-.found{font-weight:700;font-size:clamp(20px,1.7vw,28px);line-height:1.2;margin-bottom:20px}
+.found{font-weight:700;font-size:clamp(24px,2.5vw,42px);line-height:1.12;margin-bottom:20px}
 .cut.on{background:#fff;color:var(--ink);font-weight:700;padding:0 .3em}
 
 /* The same crack runs on down the page. */
@@ -108,7 +108,29 @@ blockquote::before{content:"\201C"}blockquote::after{content:"\201D"}
 }
 @media (max-width:900px) and (max-height:830px){.stage{height:auto}.pin{position:relative;height:860px}}
 @media (max-width:480px){.cmd{font-size:min(12.5px,3.15vw)}}
-@media (prefers-reduced-motion:reduce){.stage{height:auto}}
+/* Motion: one fault. It tears open, the far slab breaks loose, and scrolling
+   brings it back in jerks. What is cut from the log falls on your side; the
+   slab's own clip-path stops it from ever crossing. */
+.live .there{transition:transform .9s cubic-bezier(.77,0,.175,1)}
+.tear .pin{background:var(--red)}
+.tear .there{animation:tear .95s cubic-bezier(.77,0,.175,1) .2s both}
+.tear .nav.r{animation:show .2s .95s both}
+@keyframes show{from{opacity:0}}
+@keyframes tear{0%{clip-path:polygon(53% 0%,55% 9%,50% 14%,51.2% 20%,51.2% 20%,51.2% 20%,51.2% 20%,51.2% 20%,51.2% 20%,51.2% 20%,51.2% 20%,51.2% 20%,51.2% 20%,51.6% 20%,51.6% 20%,51.6% 20%,51.6% 20%,51.6% 20%,51.6% 20%,51.6% 20%,51.6% 20%,51.6% 20%,51.6% 20%,50.4% 14%,55.4% 9%,53.4% 0%)}9%{clip-path:polygon(53% 0%,55% 9%,50% 14%,52% 24%,47.5% 29%,49.0556% 33%,49.0556% 33%,49.0556% 33%,49.0556% 33%,49.0556% 33%,49.0556% 33%,49.0556% 33%,49.0556% 33%,49.4556% 33%,49.4556% 33%,49.4556% 33%,49.4556% 33%,49.4556% 33%,49.4556% 33%,49.4556% 33%,49.4556% 33%,47.9% 29%,52.4% 24%,50.4% 14%,55.4% 9%,53.4% 0%)}17%{clip-path:polygon(53% 0%,55% 9%,50% 14%,52% 24%,47.5% 29%,49.8333% 35%,49.8333% 35%,49.8333% 35%,49.8333% 35%,49.8333% 35%,49.8333% 35%,49.8333% 35%,49.8333% 35%,50.2333% 35%,50.2333% 35%,50.2333% 35%,50.2333% 35%,50.2333% 35%,50.2333% 35%,50.2333% 35%,50.2333% 35%,47.9% 29%,52.4% 24%,50.4% 14%,55.4% 9%,53.4% 0%)}28%{clip-path:polygon(53% 0%,55% 9%,50% 14%,52% 24%,47.5% 29%,51% 38%,48% 46%,53% 52%,51% 56%,51% 56%,51% 56%,51% 56%,51% 56%,51.4% 56%,51.4% 56%,51.4% 56%,51.4% 56%,51.4% 56%,53.4% 52%,48.4% 46%,51.4% 38%,47.9% 29%,52.4% 24%,50.4% 14%,55.4% 9%,53.4% 0%)}36%{clip-path:polygon(53% 0%,55% 9%,50% 14%,52% 24%,47.5% 29%,51% 38%,48% 46%,53% 52%,50% 58%,50% 58%,50% 58%,50% 58%,50% 58%,50.4% 58%,50.4% 58%,50.4% 58%,50.4% 58%,50.4% 58%,53.4% 52%,48.4% 46%,51.4% 38%,47.9% 29%,52.4% 24%,50.4% 14%,55.4% 9%,53.4% 0%)}48%{clip-path:polygon(53% 0%,55% 9%,50% 14%,52% 24%,47.5% 29%,51% 38%,48% 46%,53% 52%,49% 60%,51% 71%,46% 76%,48% 88%,46% 100%,46.4% 100%,48.4% 88%,46.4% 76%,51.4% 71%,49.4% 60%,53.4% 52%,48.4% 46%,51.4% 38%,47.9% 29%,52.4% 24%,50.4% 14%,55.4% 9%,53.4% 0%)}56%{clip-path:polygon(53% 0%,55% 9%,50% 14%,52% 24%,47.5% 29%,51% 38%,48% 46%,53% 52%,49% 60%,51% 71%,46% 76%,48% 88%,46% 100%,46.4% 100%,48.4% 88%,46.4% 76%,51.4% 71%,49.4% 60%,53.4% 52%,48.4% 46%,51.4% 38%,47.9% 29%,52.4% 24%,50.4% 14%,55.4% 9%,53.4% 0%)}100%{clip-path:polygon(53% 0%,55% 9%,50% 14%,52% 24%,47.5% 29%,51% 38%,48% 46%,53% 52%,49% 60%,51% 71%,46% 76%,48% 88%,46% 100%,100% 100%,100% 88%,100% 76%,100% 71%,100% 60%,100% 52%,100% 46%,100% 38%,100% 29%,100% 24%,100% 14%,100% 9%,100% 0%)}}
+@keyframes tear-flat{0%{clip-path:polygon(0% 69.5%,26% 68.2%,26% 68.2%,26% 68.2%,26% 68.2%,26% 68.2%,26% 68.2%,26% 68.2%,26% 68.6%,26% 68.6%,26% 68.6%,26% 68.6%,26% 68.6%,26% 68.6%,26% 68.6%,0% 69.9%)}9%{clip-path:polygon(0% 69.5%,30% 68%,38% 69.4545%,38% 69.4545%,38% 69.4545%,38% 69.4545%,38% 69.4545%,38% 69.4545%,38% 69.8545%,38% 69.8545%,38% 69.8545%,38% 69.8545%,38% 69.8545%,38% 69.8545%,30% 68.4%,0% 69.9%)}17%{clip-path:polygon(0% 69.5%,30% 68%,40% 69.8182%,40% 69.8182%,40% 69.8182%,40% 69.8182%,40% 69.8182%,40% 69.8182%,40% 70.2182%,40% 70.2182%,40% 70.2182%,40% 70.2182%,40% 70.2182%,40% 70.2182%,30% 68.4%,0% 69.9%)}28%{clip-path:polygon(0% 69.5%,30% 68%,41% 70%,49% 67%,56% 68.9444%,56% 68.9444%,56% 68.9444%,56% 68.9444%,56% 69.3444%,56% 69.3444%,56% 69.3444%,56% 69.3444%,49% 67.4%,41% 70.4%,30% 68.4%,0% 69.9%)}36%{clip-path:polygon(0% 69.5%,30% 68%,41% 70%,49% 67%,58% 69.5%,58% 69.5%,58% 69.5%,58% 69.5%,58% 69.9%,58% 69.9%,58% 69.9%,58% 69.9%,49% 67.4%,41% 70.4%,30% 68.4%,0% 69.9%)}48%{clip-path:polygon(0% 69.5%,30% 68%,41% 70%,49% 67%,58% 69.5%,72% 67.5%,79% 70%,100% 68%,100% 68.4%,79% 70.4%,72% 67.9%,58% 69.9%,49% 67.4%,41% 70.4%,30% 68.4%,0% 69.9%)}56%{clip-path:polygon(0% 69.5%,30% 68%,41% 70%,49% 67%,58% 69.5%,72% 67.5%,79% 70%,100% 68%,100% 68.4%,79% 70.4%,72% 67.9%,58% 69.9%,49% 67.4%,41% 70.4%,30% 68.4%,0% 69.9%)}100%{clip-path:polygon(0% 69.5%,30% 68%,41% 70%,49% 67%,58% 69.5%,72% 67.5%,79% 70%,100% 68%,100% 100%,79% 100%,72% 100%,58% 100%,49% 100%,41% 100%,30% 100%,0% 100%)}}
+.shard{position:absolute;z-index:1;font:700 var(--log)/1.6 var(--mono);white-space:nowrap;overflow:hidden;background:var(--ink);color:var(--red);padding:0 .3em;pointer-events:none}
+.live .found{transition:clip-path .5s var(--out) .8s}
+.found.off{visibility:hidden;clip-path:inset(0 100% 0 0)}
+.go a,button{transition:transform .16s var(--out)}
+.go a:active,button:active{transform:scale(.97)}
+@media (min-width:901px){
+  /* The search text starts out on the red slab, then leaves it. */
+  .query.wait{transform:translateX(-7vw)}
+  .query.gone{transition:transform .8s var(--out)}
+  .query.gone~.query.gone{transition-delay:.14s}
+}
+@media (max-width:900px){.tear .there{animation-name:tear-flat}.tear .nav.r{animation:none}}
+@media (prefers-reduced-motion:reduce){.stage{height:auto}.live .there,.live .found,.query,.query.gone,.go a,button{transition:none}}
 </style>
 </head>
 <body>
@@ -185,28 +207,56 @@ faultvet diagnose --dry-run \
 </section>
 </main>
 <script>
-// Scroll moves the right slab along the crack until the same error lines up.
-// 0.04-0.26 values are cut out of the log, one by one
-// 0.22-0.78 the slab slips into place
-// 0.80      the match is named
-const stage=document.querySelector('#fault'),there=stage.querySelector('.there'),match=document.querySelector('#match');
-const cuts=[...stage.querySelectorAll('.cut')].map(el=>({el,was:el.dataset.was,now:el.textContent}));
-const range=(v,a,b)=>Math.min(1,Math.max(0,(v-a)/(b-a))),smooth=t=>t*t*(3-2*t);
-const still=matchMedia('(prefers-reduced-motion:reduce)'),pin=stage.querySelector('.pin');
-let last=-1;
+// Scroll brings the right slab back along the crack until the same error lines up.
+// A fault sticks, then slips: the slab holds still, then makes one move.
+const SLIP=.42;
+const root=document.documentElement,stage=document.querySelector('#fault'),there=stage.querySelector('.there'),match=document.querySelector('#match');
+const face=stage.querySelector('.here .face'),pin=stage.querySelector('.pin');
+const cuts=[...stage.querySelectorAll('.cut')].map((el,i)=>({el,at:.06+i*.09,was:el.dataset.was,now:el.textContent}));
+const still=matchMedia('(prefers-reduced-motion:reduce)'),clamp=v=>Math.min(1,Math.max(0,v));
+let last=-1,tearing=false;
+// The secret shears along its own row: the halves slip apart and open on the placeholder.
+function shear(el,text){
+  const a=el.getClientRects()[0],f=face.getBoundingClientRect();
+  [[-1,'inset(0 0 50% 0)','inset(0 0 100% 0)'],[1,'inset(50% 0 0 0)','inset(100% 0 0 0)']].forEach(([way,from,to])=>{
+    const d=document.createElement('span');
+    d.className='shard';d.textContent=text;d.setAttribute('aria-hidden','true');
+    d.style.cssText=`left:${a.left-f.left}px;top:${a.top-f.top}px;width:${a.width}px;height:${a.height}px`;
+    face.append(d);
+    d.animate([{transform:'none',clipPath:from,easing:'cubic-bezier(.23,1,.32,1)'},{transform:`translateX(${way*7}px)`,clipPath:from,offset:.4,easing:'cubic-bezier(.77,0,.175,1)'},{transform:`translateX(${way*10}px)`,clipPath:to}],{duration:620}).onfinish=()=>d.remove();
+  });
+}
 function draw(){
   const r=stage.getBoundingClientRect(),pinned=getComputedStyle(pin).position==='sticky';
-  const p=still.matches?1:range(-r.top,0,pinned?r.height-innerHeight:170);
-  if(p!==last){
-    last=p;
-    cuts.forEach((c,i)=>{const on=p>.06+i*.09;if(c.el.classList.contains('on')!==on){c.el.classList.toggle('on',on);c.el.textContent=on?c.now:c.was}});
-    there.style.setProperty('--s',(1-smooth(range(p,.22,.78))).toFixed(4));
-    match.style.visibility=p>=.8?'visible':'hidden';
-  }
+  const p=still.matches?1:clamp(-r.top/(pinned?r.height-innerHeight:170));
+  if(p===last)return;
+  last=p;
+  const live=root.classList.contains('live')&&!still.matches;
+  cuts.forEach(c=>{
+    const on=p>c.at;if(c.el.classList.contains('on')===on)return;
+    if(on&&live)shear(c.el,c.was);
+    c.el.classList.toggle('on',on);c.el.textContent=on?c.now:c.was;
+  });
+  there.style.setProperty('--s',tearing||p>=SLIP?0:1);
+  match.classList.toggle('off',p<SLIP);
 }
 let queued=false;
 const ask=()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;draw()})}};
-addEventListener('scroll',ask,{passive:true});addEventListener('resize',ask);draw();
+// The first tear. Scrolling or finishing ends it, and the slab breaks loose.
+function loose(){if(!tearing)return;tearing=false;root.classList.remove('tear');last=-1;draw()}
+if(!still.matches&&scrollY<10&&!location.hash){
+  tearing=true;root.classList.add('tear');
+  there.addEventListener('animationend',loose,{once:true});
+  addEventListener('scroll',loose,{once:true,passive:true});
+  setTimeout(loose,1600);
+}
+draw();
+requestAnimationFrame(()=>requestAnimationFrame(()=>root.classList.add('live')));
+addEventListener('scroll',ask,{passive:true});addEventListener('resize',ask);still.addEventListener('change',()=>{loose();last=-1;draw()});
+if(!still.matches&&'IntersectionObserver' in window){
+  const seen=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){seen.unobserve(e.target);e.target.querySelectorAll('.query').forEach(q=>{q.classList.add('gone');q.classList.remove('wait')})}}),{rootMargin:'0px 0px -45% 0px'});
+  document.querySelectorAll('.pair>.b').forEach(b=>{const q=b.querySelectorAll('.query');if(q.length&&b.getBoundingClientRect().top>innerHeight*.55){q.forEach(x=>x.classList.add('wait'));seen.observe(b)}});
+}
 const copy=document.querySelector('#copy');
 copy.addEventListener('click',async()=>{
   try{await navigator.clipboard.writeText(document.querySelector('#prompt').textContent);copy.textContent='Copied'}
