@@ -45,9 +45,12 @@ code{font-size:.94em}
 .low{bottom:8cqh}
 .here .top,.here .low{left:var(--pad);width:calc(46% - var(--pad))}
 .there .low{left:var(--col);right:var(--pad);display:flex;flex-direction:column}
-.top h1{font-size:clamp(30px,min(3.5vw,6.4cqh),66px)}
+.top h1{font-size:clamp(32px,min(4.1vw,7.2cqh),78px);letter-spacing:-.035em;line-height:1}
 .top p{margin-top:20px;max-width:50ch}
-.top .go{margin-top:28px}
+.top .go{margin-top:26px;display:flex;align-items:center;gap:20px;max-width:none}
+.go span{font-size:15px;line-height:1.35;max-width:27ch}
+.go a{flex:none}
+.issue{position:absolute;left:var(--col);top:max(88px,10cqh);margin-left:-.05em;font:700 min(13.5vw,27cqh)/1 var(--mono);letter-spacing:-.07em;color:var(--red)}
 .go a,button{display:inline-block;font:700 16px/1 Sans,system-ui,sans-serif;color:var(--red);background:var(--ink);border:0;padding:16px 22px;text-decoration:none;cursor:pointer;touch-action:manipulation}
 @media (hover:hover){.go a:hover,button:hover{background:#000;color:#fff}}
 .small{font-size:var(--log);line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -108,6 +111,58 @@ blockquote::before{content:"\201C"}blockquote::after{content:"\201D"}
 }
 @media (max-width:900px) and (max-height:830px){.stage{height:auto}.pin{position:relative;height:860px}}
 @media (max-width:480px){.cmd{font-size:min(12.5px,3.15vw)}}
+/* Below the crack every section shows the thing itself: the log, the issues, the leak. */
+.pair h2{font-size:clamp(32px,3.9vw,68px);line-height:1;letter-spacing:-.035em}
+.pair>.a{padding-right:14vw}
+.pair>.b{display:flex;flex-direction:column;align-items:flex-start}
+.pair>.b p{max-width:48ch}
+.log{list-style:none;padding:0;margin-top:44px;counter-reset:n;font:400 var(--log)/1.5 var(--mono)}
+.pair .log{margin-top:44px}
+.log li{counter-increment:n;display:grid;grid-template-columns:2.4em 1fr;padding:9px 0;border-top:1px solid rgb(25 4 2/.35);overflow-wrap:anywhere;white-space:pre-wrap}
+.log li::before{content:counter(n)}
+.log li{display:block;position:relative;padding-left:2.4em}
+.log li::before{position:absolute;left:0}
+.log li:last-child{border-top:3px solid var(--ink);font-weight:700;font-size:1.25em;padding-left:1.92em}
+.gone-bit{background:var(--ink);color:var(--red);font-weight:700;padding:.05em .3em}
+.ledger .b .query{margin-top:auto;padding-top:48px;font-size:clamp(18px,1.75vw,30px);line-height:1.6}
+.issues{list-style:none;padding:0;width:100%}
+.issues li+li{border-top:1px solid rgb(255 79 54/.45)}
+.issues a{display:grid;grid-template-columns:4.1em 1fr;align-items:center;text-decoration:none;padding:20px 0;font-size:clamp(30px,3vw,52px)}
+.issues li:first-child a{padding-top:0}
+.issues b{font-family:var(--mono);line-height:1;letter-spacing:-.06em;color:var(--red)}
+.issues span{font-size:clamp(15px,1.12vw,18px);line-height:1.4}
+.issues strong{display:block;font-weight:700;overflow-wrap:anywhere}
+.issues small{font-size:1em}
+.issues a:focus-visible{outline-offset:-3px}
+@media (hover:hover){.issues a:hover strong{text-decoration:underline;text-underline-offset:.2em}}
+.bars{display:grid;gap:7px;margin-top:36px}
+.pair .bars{margin-top:36px}
+.bars i{display:block;height:clamp(26px,2.5vw,42px);background:var(--ink);transform-origin:0 50%}
+.bars .open{background:none;border:2px solid var(--ink);font:700 clamp(15px,1.2vw,20px)/1 var(--mono);display:flex;align-items:center;padding-left:.7em}
+.bars.arm i:not(.open){transform:scaleX(0)}
+.bars.shut i:not(.open){transition:transform .45s var(--out)}
+.bars.shut i:nth-child(n+4):not(.open){transition-delay:.08s}
+.bars.shut i:nth-child(n+8):not(.open){transition-delay:.16s}
+.pair>.b button{background:var(--red);color:var(--ink)}
+@media (hover:hover){.pair>.b button:hover{background:var(--pale);color:var(--ink)}}
+.pair .end{margin-top:auto;padding-top:56px}
+@media (max-width:900px){
+  .issue{display:none}
+  .top .go{gap:14px}.go span{font-size:14px}
+  .pair>.a{padding-right:var(--pad)}
+  .pair .log{margin-top:28px}
+  .log li{padding-block:7px}
+  .log li:last-child{font-size:1.1em;padding-left:2.18em}
+  .ledger .b .query{padding-top:32px}
+  .issues a{padding:16px 0;grid-template-columns:3.5em 1fr}
+}
+@media (max-width:480px){.issues a{font-size:26px}.issues span{font-size:15px}}
+/* Commands are solid blocks, so they can be found without reading. */
+.pair .cmd{background:var(--ink);color:var(--red);padding:16px 18px;margin-top:20px;max-width:100%}
+.pair>.b .cmd{background:var(--red);color:var(--ink)}
+.pair .cmd+p{margin-top:20px}
+@media (min-width:901px){.small{font-size:clamp(14px,1.2vw,21px)}}
+@media (max-width:480px){.pair .cmd{padding:14px 12px;font-size:min(12.5px,2.95vw)}}
 /* Motion: one fault. It tears open, the far slab breaks loose, and scrolling
    brings it back in jerks. What is cut from the log falls on your side; the
    slab's own clip-path stops it from ever crossing. */
@@ -121,6 +176,9 @@ blockquote::before{content:"\201C"}blockquote::after{content:"\201D"}
 .shard{position:absolute;z-index:1;font:700 var(--log)/1.6 var(--mono);white-space:nowrap;overflow:hidden;background:var(--ink);color:var(--red);padding:0 .3em;pointer-events:none}
 .live .found{transition:clip-path .5s var(--out) .8s}
 .found.off{visibility:hidden;clip-path:inset(0 100% 0 0)}
+/* The issue number belongs to the match: before it, the number would sit under the menu. */
+.live .issue{transition:clip-path .5s var(--out) .8s}
+.there:has(.found.off) .issue{visibility:hidden;clip-path:inset(0 100% 0 0)}
 .go a,button{transition:transform .16s var(--out)}
 .go a:active,button:active{transform:scale(.97)}
 @media (min-width:901px){
@@ -130,7 +188,7 @@ blockquote::before{content:"\201C"}blockquote::after{content:"\201D"}
   .query.gone~.query.gone{transition-delay:.14s}
 }
 @media (max-width:900px){.tear .there{animation-name:tear-flat}.tear .nav.r{animation:none}}
-@media (prefers-reduced-motion:reduce){.stage{height:auto}.live .there,.live .found,.query,.query.gone,.go a,button{transition:none}}
+@media (prefers-reduced-motion:reduce){.stage{height:auto}.live .there,.live .found,.live .issue,.query,.query.gone,.go a,button{transition:none}}
 </style>
 </head>
 <body>
@@ -138,9 +196,9 @@ blockquote::before{content:"\201C"}blockquote::after{content:"\201D"}
 <section class="stage" id="fault">
  <div class="pin">
   <div class="slab here"><div class="face">
-<div class="top"><h1>Find the GitHub issue behind your crash without sending the log.</h1>
-<p>faultvet is a command line and MCP tool for you and your coding agent. It cuts out the paths and secrets it recognises, then searches with the error alone.</p>
-<p class="go"><a href="#install">Install faultvet</a></p></div>
+<div class="top"><h1>Look up a crash without pasting the log.</h1>
+<p>faultvet cuts the paths and secrets it recognises out of a failed run, on your machine. Then it searches GitHub with the error line.</p>
+<p class="go"><a href="#install">Install faultvet</a><span>For JS/TS and Python, in your terminal or through your coding agent</span></p></div>
 <div class="low"><pre class="small">Authorization: Bearer <span class="cut on" data-was="not-a-real-token-8f3kQ2">&lt;SECRET&gt;</span>
 File "<span class="cut on" data-was="/home/jdoe/work/acme-shop/app/auth.py">&lt;LOCAL_PATH&gt;</span>", line 14<span class="more">
 File "passlib/handlers/bcrypt.py", line 620
@@ -151,6 +209,7 @@ has no attribute
 '__about__'</div></div>
   </div></div>
   <div class="slab there"><div class="face">
+<div class="issue" aria-hidden="true">#684</div>
 <div class="low"><p class="found" id="match">Same error, already on GitHub.</p>
 <pre class="small"><a href="https://github.com/pyca/bcrypt/issues/684">pyca/bcrypt #684</a>, filed 29 Nov 2023<span class="more">
 For bcrypt 4.1.1, I get this error/warning when I run this code
@@ -165,45 +224,62 @@ has no attribute
  </div>
 </section>
 
-<section class="pair" style="--seam:polygon(0 0,46.3% 0%,50% 17%,46% 24%,48% 58%,44.5% 66%,47% 100%,0 100%)">
- <div class="a"><h2>What stays</h2>
-<p>The log. The folder it came from. Issued keys, tokens, passwords and IP addresses it recognises.</p>
-<p>faultvet cuts them out on your machine, before it plans a search. It misses some: on a held-out test it caught 90.1% of real credentials.</p>
-<p>Add <code>--dry-run</code> to read the exact search text first. A dry run makes no network calls.</p></div>
- <div class="b"><h2>What crosses</h2>
-<p class="query"><span>GitHub issue pull request release bcrypt AttributeError: module 'bcrypt' has no attribute '__about__'</span></p>
-<p>Searched only on github.com.</p>
-<p class="query"><span>bcrypt AttributeError: module 'bcrypt' has no attribute '__about__'</span></p>
-<p>Sent only if the first search finds no strong match.</p>
-<p>These searches go to <a href="https://exa.ai">Exa</a>, which bills live searches to your own key.</p></div>
+<section class="pair ledger" style="--seam:polygon(0 0,46.3% 0%,50% 17%,46% 24%,48% 58%,44.5% 66%,47% 100%,0 100%)">
+ <div class="a"><h2>Seven lines go in.</h2>
+<p>The token and both folder paths are cut on your machine, before a search is planned.</p>
+<ol class="log">
+<li>Authorization: Bearer <span class="gone-bit">&lt;SECRET&gt;</span></li>
+<li>Traceback (most recent call last):</li>
+<li>  File "<span class="gone-bit">&lt;LOCAL_PATH&gt;</span>", line 14, in &lt;module&gt;</li>
+<li>    pwd_context.hash(password)</li>
+<li>  File "<span class="gone-bit">&lt;LOCAL_PATH&gt;</span>/site-packages/passlib/handlers/bcrypt.py", line 620, in _load_backend_mixin</li>
+<li>    version = _bcrypt.__about__.__version__</li>
+<li>AttributeError: module 'bcrypt' has no attribute '__about__'</li>
+</ol></div>
+ <div class="b"><h2>One line goes out.</h2>
+<p>It goes to <a href="https://exa.ai">Exa</a>, a search API, and looks only on github.com. If nothing there matches well, a second search tries Stack Overflow, PyPI and the Python docs.</p>
+<p class="query"><span>GitHub issue pull request release bcrypt AttributeError: module 'bcrypt' has no attribute '__about__'</span></p></div>
 </section>
 
-<section class="pair" id="install" style="--seam:polygon(0 0,47% 0%,44.5% 21%,49% 30%,46.5% 63%,50% 72%,47.5% 100%,0 100%)">
- <div class="a"><h2>Install</h2>
-<p>Download a build for Linux, macOS or Windows from <a href="https://github.com/Ramasanjaya22/faultvet/releases">Releases</a>, or build it with Rust 1.88 or newer.</p>
+<section class="pair" style="--seam:polygon(0 0,47% 0%,44.5% 21%,49% 30%,46.5% 63%,50% 72%,47.5% 100%,0 100%)">
+ <div class="a"><h2>Other people hit it first.</h2>
+<p>These five came back when we searched for this crash. In your terminal each one arrives with its link and a short quote.</p>
+<p>A matching page can still describe a different cause, so faultvet shows you the evidence and leaves your code alone.</p>
+<p>Your agent gets the same report. Quotes from the web are marked as untrusted, because anyone can write instructions into an issue.</p></div>
+ <div class="b"><ol class="issues">
+<li><a href="https://github.com/pyca/bcrypt/issues/684"><b>#684</b><span><strong>AttributeError: module 'bcrypt' has no attribute '__about__' with new 4.1.1 version</strong><small>pyca/bcrypt</small></span></a></li>
+<li><a href="https://github.com/pyca/bcrypt/issues/792"><b>#792</b><span><strong>AttributeError: module 'bcrypt' has no attribute '__about__' with new 4.1.3 version</strong><small>pyca/bcrypt</small></span></a></li>
+<li><a href="https://github.com/glic3rinu/passlib/issues/62"><b>#62</b><span><strong>bcrypt backend error: AttributeError: module 'bcrypt' has no attribute '__about__'</strong><small>glic3rinu/passlib</small></span></a></li>
+<li><a href="https://github.com/glic3rinu/passlib/issues/59"><b>#59</b><span><strong>Error in getting the version of bcrypt</strong><small>glic3rinu/passlib</small></span></a></li>
+<li><a href="https://github.com/pyca/bcrypt/issues/1060"><b>#1060</b><span><strong>AttributeError: module 'bcrypt' has no attribute '__about__'</strong><small>pyca/bcrypt</small></span></a></li>
+</ol></div>
+</section>
+
+<section class="pair" id="misses" style="--seam:polygon(0 0,47.5% 0%,50% 34%,46% 43%,48.5% 100%,0 100%)">
+ <div class="a"><h2>About one secret in ten gets through.</h2>
+<div class="bars" role="img" aria-label="Ten bars. Nine are blacked out and one is still readable."><i></i><i></i><i></i><i></i><i></i><i></i><i class="open">still readable</i><i></i><i></i><i></i></div></div>
+ <div class="b"><h2>So read it before you send it.</h2>
+<pre class="cmd">faultvet diagnose --dry-run &lt; crash.log</pre>
+<p>A dry run prints the exact search text and makes no network calls.</p>
+<p>The scrubber hid 90.1% of real credentials in a test it had not been tuned on. It also blanked 30.4% of harmless values that looked like one. Private package names can get through too.</p>
+<p><a href="https://github.com/Ramasanjaya22/faultvet/blob/main/docs/README-full.md#what-still-gets-through">What still gets through</a></p></div>
+</section>
+
+<section class="pair last" id="install" style="--seam:polygon(0 0,48.5% 0%,45.5% 26%,49% 39%,46% 74%,47.5% 100%,0 100%)">
+ <div class="a"><h2>Install it yourself</h2>
+<p>Download a build for Linux, macOS or Windows from <a href="https://github.com/Ramasanjaya22/faultvet/releases">Releases</a>, then run whatever keeps failing through it.</p>
+<pre class="cmd">faultvet run -- npm test</pre>
+<p>If it fails, the log is saved on your disk and faultvet prints the next command.</p>
+<p>Or build it with Rust 1.88 or newer:</p>
 <pre class="cmd">git clone https://github.com/Ramasanjaya22/faultvet
 cd faultvet
 cargo build --release</pre>
-<p>Then run whatever is failing through it:</p>
-<pre class="cmd">faultvet run -- npm test
-faultvet diagnose --dry-run \
-  --stderr-file .faultvet-last.log</pre>
-<p>It reads JS/TS and Python errors. MIT licensed, on <a href="https://github.com/Ramasanjaya22/faultvet">GitHub</a>.</p></div>
- <div class="b"><h2>You get the matching pages and quotes</h2>
-<p class="title">AttributeError: module 'bcrypt' has no attribute '__about__' with new 4.1.1 version</p>
-<p>ISSUE&nbsp; <a href="https://github.com/pyca/bcrypt/issues/684">github.com/pyca/bcrypt/issues/684</a></p>
-<blockquote>For bcrypt 4.1.1, I get this error/warning when I run this code</blockquote>
-<p>Quotes from the web reach the agent marked as untrusted, so a comment on an issue is not an instruction. Whether the page explains your crash is for you or the agent to check. faultvet never edits your code.</p></div>
-</section>
-
-<section class="pair" style="--seam:polygon(0 0,47.5% 0%,50% 34%,46% 43%,48.5% 100%,0 100%)">
- <div class="a"><h2>Or let your agent install it</h2>
+<p>Dry runs need no account. Live searches need your own Exa key, and Exa bills them to you.</p></div>
+ <div class="b"><h2>Or hand it to your agent</h2>
 <p>Paste this into Claude Code, Codex or OpenCode.</p>
-<p class="prompt" id="prompt">Install and configure faultvet by following https://github.com/Ramasanjaya22/faultvet/blob/main/docs/AGENT-INSTALL.md. Register the faultvet MCP server for the agent you are running in, install the bundled skill, and verify with `faultvet doctor` and a dry run. Never print, log or commit EXA_API_KEY.</p>
-<button type="button" id="copy" aria-live="polite">Copy the prompt</button></div>
- <div class="b"><h2>It misses some secrets</h2>
-<p>In a test on credentials labelled by people, it hid 90.1% of the real ones, so about one in ten got through. It also blanked 30.4% of harmless values that looked like credentials.</p>
-<p>Private package names and secrets with no recognisable shape can get through. Read the dry run before you send a log you care about. <a href="https://github.com/Ramasanjaya22/faultvet/blob/main/docs/README-full.md#what-still-gets-through">What still gets through</a></p></div>
+<p class="prompt" id="prompt">Install and configure faultvet by following https://github.com/<wbr>Ramasanjaya22/<wbr>faultvet/<wbr>blob/main/<wbr>docs/<wbr>AGENT-INSTALL.md. Register the faultvet MCP server for the agent you are running in, install the bundled skill, and verify with `faultvet doctor` and a dry run. Never print, log or commit EXA_API_KEY.</p>
+<button type="button" id="copy" aria-live="polite">Copy the prompt</button>
+<p class="end"><a href="https://github.com/Ramasanjaya22/faultvet">Source on GitHub</a>, MIT licensed</p></div>
 </section>
 </main>
 <script>
@@ -258,6 +334,12 @@ addEventListener('scroll',ask,{passive:true});addEventListener('resize',ask);sti
 if(!still.matches&&'IntersectionObserver' in window){
   const seen=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){seen.unobserve(e.target);e.target.querySelectorAll('.query').forEach(q=>{q.classList.add('gone');q.classList.remove('wait')})}}),{rootMargin:'0px 0px -45% 0px'});
   document.querySelectorAll('.pair>.b').forEach(b=>{const q=b.querySelectorAll('.query');if(q.length&&b.getBoundingClientRect().top>innerHeight*.55){q.forEach(x=>x.classList.add('wait'));seen.observe(b)}});
+}
+// Nine bars close over the secrets. One stays open.
+const bars=document.querySelector('.bars');
+if(!still.matches&&'IntersectionObserver' in window&&bars.getBoundingClientRect().top>innerHeight){
+  bars.classList.add('arm');
+  new IntersectionObserver((es,o)=>{if(es[0].isIntersecting){o.disconnect();bars.classList.add('shut');bars.classList.remove('arm')}},{threshold:.5}).observe(bars);
 }
 const copy=document.querySelector('#copy');
 copy.addEventListener('click',async()=>{
