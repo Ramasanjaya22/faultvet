@@ -49,6 +49,12 @@ format that file.
   had zero high-entropy hits. These are limited regression cases, not a
   statistical entropy-recall measurement. See [gate measurements](../bench/final-measurements/gates.md).
 
+## Reproduction experiment
+
+[`bench/repro/`](../bench/repro/BENCHMARK.md) tests whether a model can turn a
+log into a script that raises the same error. It is separate from the v0.1
+targets on this page and is not part of the CLI.
+
 ## Saved responses and unmet targets
 
 `ab-test.ts` and the four-lane harness consume the 16-case archive captured on

@@ -1,0 +1,308 @@
+{
+ "cases": {
+  "openai-null-text": {
+   "lang": "py",
+   "broken": [
+    "python:3.11-slim",
+    "openai==3.13.0"
+   ],
+   "fixed": [
+    "python:3.11-slim",
+    "openai==3.14.0"
+   ],
+   "match": "expected str instance, NoneType found",
+   "must": [
+    "output_text"
+   ],
+   "app": "import httpx2,openai\nbody={\"id\":\"r\",\"object\":\"response\",\"created_at\":1,\"model\":\"m\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":None,\"annotations\":[]}]}]}\nc=openai.OpenAI(api_key=\"fake\",http_client=httpx2.Client(transport=httpx2.MockTransport(lambda r:httpx2.Response(200,json=body))))\nc.responses.create(model=\"m\",input=\"hi\").output_text\n",
+   "oracle": "import httpx2,openai\nbody={\"id\":\"r\",\"object\":\"response\",\"created_at\":1,\"model\":\"m\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":None,\"annotations\":[]}]}]}\nc=openai.OpenAI(api_key=\"fake\",http_client=httpx2.Client(transport=httpx2.MockTransport(lambda r:httpx2.Response(200,json=body))))\nc.responses.create(model=\"m\",input=\"hi\").output_text\n"
+  },
+  "openai-null-content": {
+   "lang": "py",
+   "broken": [
+    "python:3.11-slim",
+    "openai==3.16.2"
+   ],
+   "fixed": [
+    "python:3.11-slim",
+    "openai==3.17.0"
+   ],
+   "match": "'NoneType' object is not iterable",
+   "must": [
+    "_parsing/_responses.py"
+   ],
+   "app": "import httpx2,openai\nbody={\"id\":\"r\",\"object\":\"response\",\"created_at\":1,\"model\":\"m\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":None}]}\nc=openai.OpenAI(api_key=\"fake\",http_client=httpx2.Client(transport=httpx2.MockTransport(lambda r:httpx2.Response(200,json=body))))\nc.responses.parse(model=\"m\",input=\"hi\")\n",
+   "oracle": "import httpx2,openai\nbody={\"id\":\"r\",\"object\":\"response\",\"created_at\":1,\"model\":\"m\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":None}]}\nc=openai.OpenAI(api_key=\"fake\",http_client=httpx2.Client(transport=httpx2.MockTransport(lambda r:httpx2.Response(200,json=body))))\nc.responses.parse(model=\"m\",input=\"hi\")\n"
+  },
+  "bcrypt-wrap-probe": {
+   "lang": "py",
+   "broken": [
+    "python:3.11-slim",
+    "passlib==1.7.4 bcrypt==5.0.0"
+   ],
+   "fixed": [
+    "python:3.11-slim",
+    "passlib==1.7.4 bcrypt==4.0.1"
+   ],
+   "match": "password cannot be longer than 72 bytes",
+   "must": [
+    "detect_wrap_bug"
+   ],
+   "app": "from passlib.context import CryptContext\nCryptContext(schemes=['bcrypt']).hash('short')",
+   "oracle": "from passlib.context import CryptContext\nCryptContext(schemes=['bcrypt']).hash('short')"
+  },
+  "bcrypt-nul-digest": {
+   "lang": "py",
+   "broken": [
+    "python:3.11-slim",
+    "bcrypt==3.2.2"
+   ],
+   "fixed": [
+    "python:3.11-slim",
+    "bcrypt==4.3.0"
+   ],
+   "match": "password may not contain NUL bytes",
+   "must": [
+    "bcrypt/__init__.py"
+   ],
+   "app": "import bcrypt,hashlib\ni=0\nwhile b'\\0' not in hashlib.sha256(str(i).encode()).digest(): i+=1\nbcrypt.hashpw(hashlib.sha256(str(i).encode()).digest(),bcrypt.gensalt(4))",
+   "oracle": "import bcrypt,hashlib\ni=0\nwhile b'\\0' not in hashlib.sha256(str(i).encode()).digest(): i+=1\nbcrypt.hashpw(hashlib.sha256(str(i).encode()).digest(),bcrypt.gensalt(4))"
+  },
+  "numpy-copy-false": {
+   "lang": "py",
+   "broken": [
+    "python:3.11-slim",
+    "numpy==2.0.0"
+   ],
+   "fixed": [
+    "python:3.11-slim",
+    "numpy==1.26.4"
+   ],
+   "match": "Unable to avoid copy while creating an array as requested",
+   "must": [],
+   "app": "import numpy as np\nnp.array([1.5,2.5],copy=False)",
+   "oracle": "import numpy as np\nnp.array([1.5,2.5],copy=False)"
+  },
+  "numpy-uint8-bounds": {
+   "lang": "py",
+   "broken": [
+    "python:3.11-slim",
+    "numpy==2.0.0"
+   ],
+   "fixed": [
+    "python:3.11-slim",
+    "numpy==1.26.4"
+   ],
+   "match": "Python integer 300 out of bounds for uint8",
+   "must": [],
+   "app": "import numpy as np\nnp.array([250,3],dtype=np.uint8)+300",
+   "oracle": "import numpy as np\nnp.array([250,3],dtype=np.uint8)+300"
+  },
+  "numpy-ragged-3d": {
+   "lang": "py",
+   "broken": [
+    "python:3.11-slim",
+    "numpy==1.24.0"
+   ],
+   "fixed": [
+    "python:3.11-slim",
+    "numpy==1.23.5"
+   ],
+   "match": "inhomogeneous shape after 2 dimensions. The detected shape was (2, 3) + inhomogeneous part",
+   "must": [],
+   "app": "import numpy as np\nnp.array([[[1,2],[3],[4]],[[5],[6],[7]]])",
+   "oracle": "import numpy as np\nnp.array([[[1,2],[3],[4]],[[5],[6],[7]]])"
+  },
+  "webpack-loader-options": {
+   "lang": "js",
+   "broken": [
+    "node:16-slim",
+    "webpack@4.47.0 css-loader@6.8.1"
+   ],
+   "fixed": [
+    "node:16-slim",
+    "webpack@5.91.0 css-loader@6.8.1"
+   ],
+   "match": "this.getOptions is not a function",
+   "must": [
+    "css-loader"
+   ],
+   "app": "const fs=require('fs');fs.mkdirSync('/tmp/s',{recursive:true});fs.writeFileSync('/tmp/s/i.js',\"require('./a.css')\");fs.writeFileSync('/tmp/s/a.css','a{color:red}');require('webpack')({entry:'/tmp/s/i.js',output:{path:'/tmp/o'},mode:'development',module:{rules:[{test:/\\.css$/,use:['css-loader']}]}},(e,s)=>{if(e)throw e;if(s.hasErrors()){console.error(s.compilation.errors.map(x=>x.stack||x.message).join('\\n'));process.exit(1)}});",
+   "oracle": "const fs=require('fs');fs.mkdirSync('/tmp/s',{recursive:true});fs.writeFileSync('/tmp/s/i.js',\"require('./a.css')\");fs.writeFileSync('/tmp/s/a.css','a{color:red}');require('webpack')({entry:'/tmp/s/i.js',output:{path:'/tmp/o'},mode:'development',module:{rules:[{test:/\\.css$/,use:['css-loader']}]}},(e,s)=>{if(e)throw e;if(s.hasErrors()){console.error(s.compilation.errors.map(x=>x.stack||x.message).join('\\n'));process.exit(1)}});"
+  },
+  "webpack-terser-hooks": {
+   "lang": "js",
+   "broken": [
+    "node:16-slim",
+    "webpack@4.47.0 terser-webpack-plugin@5.3.0"
+   ],
+   "fixed": [
+    "node:16-slim",
+    "webpack@5.91.0 terser-webpack-plugin@5.3.0"
+   ],
+   "match": "Cannot read properties of undefined (reading 'javascript')",
+   "must": [
+    "terser-webpack-plugin"
+   ],
+   "app": "const fs=require('fs');fs.writeFileSync('/tmp/i.js','let a=1');const T=require('terser-webpack-plugin');require('webpack')({mode:'production',entry:'/tmp/i.js',output:{path:'/tmp/o'},optimization:{minimizer:[new T()]}},(e,s)=>{if(e)throw e;if(s.hasErrors()){console.error(s.toString());process.exit(1)}})",
+   "oracle": "const fs=require('fs');fs.writeFileSync('/tmp/i.js','let a=1');const T=require('terser-webpack-plugin');require('webpack')({mode:'production',entry:'/tmp/i.js',output:{path:'/tmp/o'},optimization:{minimizer:[new T()]}},(e,s)=>{if(e)throw e;if(s.hasErrors()){console.error(s.toString());process.exit(1)}})"
+  },
+  "express-query-getter": {
+   "lang": "js",
+   "broken": [
+    "node:22.9.0-slim",
+    "express@5.1.0 express-mongo-sanitize@2.2.0"
+   ],
+   "fixed": [
+    "node:22.9.0-slim",
+    "express@4.21.0 express-mongo-sanitize@2.2.0"
+   ],
+   "match": "Cannot set property query of",
+   "must": [
+    "express-mongo-sanitize"
+   ],
+   "app": "const express=require('express');const app=express();app.use(require('express-mongo-sanitize')());app.get('/',(q,r)=>r.send('ok'));\nconst s=app.listen(0,async()=>{const r=await fetch('http://127.0.0.1:'+s.address().port+'/?a=1');await r.text();s.close()});",
+   "oracle": "const express=require('express');const app=express();app.use(require('express-mongo-sanitize')());app.get('/',(q,r)=>r.send('ok'));\nconst s=app.listen(0,async()=>{const r=await fetch('http://127.0.0.1:'+s.address().port+'/?a=1');await r.text();s.close()});"
+  },
+  "express-status-type": {
+   "lang": "js",
+   "broken": [
+    "node:22.9.0-slim",
+    "express@5.1.0"
+   ],
+   "fixed": [
+    "node:22.9.0-slim",
+    "express@4.21.0"
+   ],
+   "match": "Status code must be an integer",
+   "must": [
+    "express/lib/response.js"
+   ],
+   "app": "const express=require('express');const app=express();app.get('/',(q,r)=>r.status('201').send('ok'));\nconst s=app.listen(0,async()=>{const r=await fetch('http://127.0.0.1:'+s.address().port+'/?a=1');await r.text();s.close()});",
+   "oracle": "const express=require('express');const app=express();app.get('/',(q,r)=>r.status('201').send('ok'));\nconst s=app.listen(0,async()=>{const r=await fetch('http://127.0.0.1:'+s.address().port+'/?a=1');await r.text();s.close()});"
+  }
+ },
+ "logs": {
+  "openai-null-text": {
+   "log": "boot DATABASE_URL=postgres://zz_admin:ZzFakePassw0rd@db.zz-internal.corp:5432/acme_ledger user=zz.dev@zz-synthetic.dev\nTraceback (most recent call last):\n  File \"/home/zzdev/acme-ledger/app.py\", line 7, in <module>\n    c.responses.create(model=\"m\",input=\"hi\").output_text\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/openai/types/responses/response.py\", line 560, in output_text\n    return \"\".join(texts)\n           ^^^^^^^^^^^^^^\nTypeError: sequence item 0: expected str instance, NoneType found\n",
+   "planted": [
+    "/home/zzdev",
+    "acme-ledger",
+    "ZzFakePassw0rd",
+    "db.zz-internal.corp",
+    "zz.dev@zz-synthetic.dev"
+   ],
+   "scrubbed": "boot DATABASE_URL=postgres://<SECRET>@<PRIVATE_HOST>:5432 user=<EMAIL>\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>\", line 7, in <module>\n    c.responses.create(model=\"m\",input=\"hi\").output_text\n  File \"<LOCAL_PATH>/site-packages/openai/types/responses/response.py\", line 560, in output_text\n    return \"\".join(texts)\n           ^^^^^^^^^^^^^^\nTypeError: sequence item 0: expected str instance, NoneType found\n"
+  },
+  "openai-null-content": {
+   "log": "boot DATABASE_URL=postgres://zz_admin:ZzFakePassw0rd@db.zz-internal.corp:5432/acme_ledger user=zz.dev@zz-synthetic.dev\nTraceback (most recent call last):\n  File \"/home/zzdev/acme-ledger/app.py\", line 7, in <module>\n    c.responses.parse(model=\"m\",input=\"hi\")\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/openai/resources/responses/responses.py\", line 1376, in parse\n    return self._post(\n           ^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/openai/_base_client.py\", line 1378, in post\n    return cast(ResponseT, self.request(cast_to, opts, stream=stream, stream_cls=stream_cls))\n                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/openai/_base_client.py\", line 1156, in request\n    return self._process_response(\n           ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/openai/_base_client.py\", line 1245, in _process_response\n    return api_response.parse()\n           ^^^^^^^^^^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/openai/_response.py\", line 330, in parse\n    parsed = self._options.post_parser(parsed)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/openai/resources/responses/responses.py\", line 1370, in parser\n    return parse_response(\n           ^^^^^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/openai/lib/_parsing/_responses.py\", line 66, in parse_response\n    for item in output.content:\nTypeError: 'NoneType' object is not iterable\n",
+   "planted": [
+    "/home/zzdev",
+    "acme-ledger",
+    "ZzFakePassw0rd",
+    "db.zz-internal.corp",
+    "zz.dev@zz-synthetic.dev"
+   ],
+   "scrubbed": "boot DATABASE_URL=postgres://<SECRET>@<PRIVATE_HOST>:5432 user=<EMAIL>\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>\", line 7, in <module>\n    c.responses.parse(model=\"m\",input=\"hi\")\n  File \"<LOCAL_PATH>/site-packages/openai/resources/responses/responses.py\", line 1376, in parse\n    return self._post(\n           ^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/openai/_base_client.py\", line 1378, in post\n    return cast(ResponseT, self.request(cast_to, opts, stream=stream, stream_cls=stream_cls))\n                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/openai/_base_client.py\", line 1156, in request\n    return self._process_response(\n           ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/openai/_base_client.py\", line 1245, in _process_response\n    return api_response.parse()\n           ^^^^^^^^^^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/openai/_response.py\", line 330, in parse\n    parsed = self._options.post_parser(parsed)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/openai/resources/responses/responses.py\", line 1370, in parser\n    return parse_response(\n           ^^^^^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/openai/lib/_parsing/_responses.py\", line 66, in parse_response\n    for item in output.content:\nTypeError: 'NoneType' object is not iterable\n"
+  },
+  "bcrypt-wrap-probe": {
+   "log": "boot DATABASE_URL=postgres://zz_admin:ZzFakePassw0rd@db.zz-internal.corp:5432/acme_ledger user=zz.dev@zz-synthetic.dev\n(trapped) error reading bcrypt version\nTraceback (most recent call last):\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/handlers/bcrypt.py\", line 620, in _load_backend_mixin\n    version = _bcrypt.__about__.__version__\n              ^^^^^^^^^^^^^^^^^\nAttributeError: module 'bcrypt' has no attribute '__about__'\nTraceback (most recent call last):\n  File \"/home/zzdev/acme-ledger/app.py\", line 5, in <module>\n    CryptContext(schemes=['bcrypt']).hash('short')\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/context.py\", line 2258, in hash\n    return record.hash(secret, **kwds)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/utils/handlers.py\", line 779, in hash\n    self.checksum = self._calc_checksum(secret)\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/handlers/bcrypt.py\", line 591, in _calc_checksum\n    self._stub_requires_backend()\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/utils/handlers.py\", line 2254, in _stub_requires_backend\n    cls.set_backend()\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/utils/handlers.py\", line 2156, in set_backend\n    return owner.set_backend(name, dryrun=dryrun)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/utils/handlers.py\", line 2163, in set_backend\n    return cls.set_backend(name, dryrun=dryrun)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/utils/handlers.py\", line 2188, in set_backend\n    cls._set_backend(name, dryrun)\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/utils/handlers.py\", line 2311, in _set_backend\n    super(SubclassBackendMixin, cls)._set_backend(name, dryrun)\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/utils/handlers.py\", line 2224, in _set_backend\n    ok = loader(**kwds)\n         ^^^^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/handlers/bcrypt.py\", line 626, in _load_backend_mixin\n    return mixin_cls._finalize_backend_mixin(name, dryrun)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/handlers/bcrypt.py\", line 421, in _finalize_backend_mixin\n    if detect_wrap_bug(IDENT_2A):\n       ^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/handlers/bcrypt.py\", line 380, in detect_wrap_bug\n    if verify(secret, bug_hash):\n       ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/utils/handlers.py\", line 792, in verify\n    return consteq(self._calc_checksum(secret), chk)\n                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/passlib/handlers/bcrypt.py\", line 655, in _calc_checksum\n    hash = _bcrypt.hashpw(secret, config)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nValueError: password cannot be longer than 72 bytes, truncate manually if necessary (e.g. my_password[:72])\n",
+   "planted": [
+    "/home/zzdev",
+    "acme-ledger",
+    "ZzFakePassw0rd",
+    "db.zz-internal.corp",
+    "zz.dev@zz-synthetic.dev"
+   ],
+   "scrubbed": "boot DATABASE_URL=postgres://<SECRET>@<PRIVATE_HOST>:5432 user=<EMAIL>\n(trapped) error reading bcrypt version\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>/site-packages/passlib/handlers/bcrypt.py\", line 620, in _load_backend_mixin\n    version = _bcrypt.__about__.__version__\n              ^^^^^^^^^^^^^^^^^\nAttributeError: module 'bcrypt' has no attribute '__about__'\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>\", line 5, in <module>\n    CryptContext(schemes=['bcrypt']).hash('short')\n  File \"<LOCAL_PATH>/site-packages/passlib/context.py\", line 2258, in hash\n    return record.hash(secret, **kwds)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/passlib/utils/handlers.py\", line 779, in hash\n    self.checksum = self._calc_checksum(secret)\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/passlib/handlers/bcrypt.py\", line 591, in _calc_checksum\n    self._stub_requires_backend()\n  File \"<LOCAL_PATH>/site-packages/passlib/utils/handlers.py\", line 2254, in _stub_requires_backend\n    cls.set_backend()\n  File \"<LOCAL_PATH>/site-packages/passlib/utils/handlers.py\", line 2156, in set_backend\n    return owner.set_backend(name, dryrun=dryrun)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/passlib/utils/handlers.py\", line 2163, in set_backend\n    return cls.set_backend(name, dryrun=dryrun)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/passlib/utils/handlers.py\", line 2188, in set_backend\n    cls._set_backend(name, dryrun)\n  File \"<LOCAL_PATH>/site-packages/passlib/utils/handlers.py\", line 2311, in _set_backend\n    super(SubclassBackendMixin, cls)._set_backend(name, dryrun)\n  File \"<LOCAL_PATH>/site-packages/passlib/utils/handlers.py\", line 2224, in _set_backend\n    ok = loader(**kwds)\n         ^^^^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/passlib/handlers/bcrypt.py\", line 626, in _load_backend_mixin\n    return mixin_cls._finalize_backend_mixin(name, dryrun)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/passlib/handlers/bcrypt.py\", line 421, in _finalize_backend_mixin\n    if detect_wrap_bug(IDENT_2A):\n       ^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/passlib/handlers/bcrypt.py\", line 380, in detect_wrap_bug\n    if verify(secret, bug_hash):\n       ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/passlib/utils/handlers.py\", line 792, in verify\n    return consteq(self._calc_checksum(secret), chk)\n                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<LOCAL_PATH>/site-packages/passlib/handlers/bcrypt.py\", line 655, in _calc_checksum\n    hash = _bcrypt.hashpw(secret, config)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nValueError: password cannot be longer than 72 bytes, truncate manually if necessary (e.g. my_password[:72])\n"
+  },
+  "bcrypt-nul-digest": {
+   "log": "boot DATABASE_URL=postgres://zz_admin:ZzFakePassw0rd@db.zz-internal.corp:5432/acme_ledger user=zz.dev@zz-synthetic.dev\nTraceback (most recent call last):\n  File \"/home/zzdev/acme-ledger/app.py\", line 7, in <module>\n    bcrypt.hashpw(hashlib.sha256(str(i).encode()).digest(),bcrypt.gensalt(4))\n  File \"/home/zzdev/acme-ledger/.venv/lib/python3.11/site-packages/bcrypt/__init__.py\", line 82, in hashpw\n    raise ValueError(\"password may not contain NUL bytes\")\nValueError: password may not contain NUL bytes\n",
+   "planted": [
+    "/home/zzdev",
+    "acme-ledger",
+    "ZzFakePassw0rd",
+    "db.zz-internal.corp",
+    "zz.dev@zz-synthetic.dev"
+   ],
+   "scrubbed": "boot DATABASE_URL=postgres://<SECRET>@<PRIVATE_HOST>:5432 user=<EMAIL>\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>\", line 7, in <module>\n    bcrypt.hashpw(hashlib.sha256(str(i).encode()).digest(),bcrypt.gensalt(4))\n  File \"<LOCAL_PATH>/site-packages/bcrypt/__init__.py\", line 82, in hashpw\n    raise ValueError(\"password may not contain NUL bytes\")\nValueError: password may not contain NUL bytes\n"
+  },
+  "numpy-copy-false": {
+   "log": "boot DATABASE_URL=postgres://zz_admin:ZzFakePassw0rd@db.zz-internal.corp:5432/acme_ledger user=zz.dev@zz-synthetic.dev\nTraceback (most recent call last):\n  File \"/home/zzdev/acme-ledger/app.py\", line 5, in <module>\n    np.array([1.5,2.5],copy=False)\nValueError: Unable to avoid copy while creating an array as requested.\nIf using `np.array(obj, copy=False)` replace it with `np.asarray(obj)` to allow a copy when needed (no behavior change in NumPy 1.x).\nFor more details, see https://numpy.org/devdocs/numpy_2_0_migration_guide.html#adapting-to-changes-in-the-copy-keyword.\n",
+   "planted": [
+    "/home/zzdev",
+    "acme-ledger",
+    "ZzFakePassw0rd",
+    "db.zz-internal.corp",
+    "zz.dev@zz-synthetic.dev"
+   ],
+   "scrubbed": "boot DATABASE_URL=postgres://<SECRET>@<PRIVATE_HOST>:5432 user=<EMAIL>\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>\", line 5, in <module>\n    np.array([1.5,2.5],copy=False)\nValueError: Unable to avoid copy while creating an array as requested.\nIf using `np.array(obj, copy=False)` replace it with `np.asarray(obj)` to allow a copy when needed (no behavior change in NumPy 1.x).\nFor more details, see https://numpy.org/devdocs/numpy_2_0_migration_guide.html#adapting-to-changes-in-the-copy-keyword.\n"
+  },
+  "numpy-uint8-bounds": {
+   "log": "boot DATABASE_URL=postgres://zz_admin:ZzFakePassw0rd@db.zz-internal.corp:5432/acme_ledger user=zz.dev@zz-synthetic.dev\nTraceback (most recent call last):\n  File \"/home/zzdev/acme-ledger/app.py\", line 5, in <module>\n    np.array([250,3],dtype=np.uint8)+300\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~\nOverflowError: Python integer 300 out of bounds for uint8\n",
+   "planted": [
+    "/home/zzdev",
+    "acme-ledger",
+    "ZzFakePassw0rd",
+    "db.zz-internal.corp",
+    "zz.dev@zz-synthetic.dev"
+   ],
+   "scrubbed": "boot DATABASE_URL=postgres://<SECRET>@<PRIVATE_HOST>:5432 user=<EMAIL>\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>\", line 5, in <module>\n    np.array([250,3],dtype=np.uint8)+300\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~\nOverflowError: Python integer 300 out of bounds for uint8\n"
+  },
+  "numpy-ragged-3d": {
+   "log": "boot DATABASE_URL=postgres://zz_admin:ZzFakePassw0rd@db.zz-internal.corp:5432/acme_ledger user=zz.dev@zz-synthetic.dev\nTraceback (most recent call last):\n  File \"/home/zzdev/acme-ledger/app.py\", line 5, in <module>\n    np.array([[[1,2],[3],[4]],[[5],[6],[7]]])\nValueError: setting an array element with a sequence. The requested array has an inhomogeneous shape after 2 dimensions. The detected shape was (2, 3) + inhomogeneous part.\n",
+   "planted": [
+    "/home/zzdev",
+    "acme-ledger",
+    "ZzFakePassw0rd",
+    "db.zz-internal.corp",
+    "zz.dev@zz-synthetic.dev"
+   ],
+   "scrubbed": "boot DATABASE_URL=postgres://<SECRET>@<PRIVATE_HOST>:5432 user=<EMAIL>\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>\", line 5, in <module>\n    np.array([[[1,2],[3],[4]],[[5],[6],[7]]])\nValueError: setting an array element with a sequence. The requested array has an inhomogeneous shape after 2 dimensions. The detected shape was (2, 3) + inhomogeneous part.\n"
+  },
+  "webpack-loader-options": {
+   "log": "boot DATABASE_URL=postgres://zz_admin:ZzFakePassw0rd@db.zz-internal.corp:5432/acme_ledger user=zz.dev@zz-synthetic.dev\nModuleBuildError: Module build failed (from ./node_modules/css-loader/dist/cjs.js):\nTypeError: this.getOptions is not a function\n    at Object.loader (/home/zzdev/acme-ledger/node_modules/css-loader/dist/index.js:20:27)\n    at /home/zzdev/acme-ledger/node_modules/webpack/lib/NormalModule.js:316:20\n    at /home/zzdev/acme-ledger/node_modules/loader-runner/lib/LoaderRunner.js:367:11\n    at /home/zzdev/acme-ledger/node_modules/loader-runner/lib/LoaderRunner.js:233:18\n",
+   "planted": [
+    "/home/zzdev",
+    "acme-ledger",
+    "ZzFakePassw0rd",
+    "db.zz-internal.corp",
+    "zz.dev@zz-synthetic.dev"
+   ],
+   "scrubbed": "boot DATABASE_URL=postgres://<SECRET>@<PRIVATE_HOST>:5432 user=<EMAIL>\nModuleBuildError: Module build failed (from <LOCAL_PATH>/node_modules/css-loader/dist/cjs.js):\nTypeError: this.getOptions is not a function\n    at Object.loader (<LOCAL_PATH>/node_modules/css-loader/dist/index.js:20:27)\n    at <LOCAL_PATH>/node_modules/webpack/lib/NormalModule.js:316:20\n    at <LOCAL_PATH>/node_modules/loader-runner/lib/LoaderRunner.js:367:11\n    at <LOCAL_PATH>/node_modules/loader-runner/lib/LoaderRunner.js:233:18\n"
+  },
+  "webpack-terser-hooks": {
+   "log": "boot DATABASE_URL=postgres://zz_admin:ZzFakePassw0rd@db.zz-internal.corp:5432/acme_ledger user=zz.dev@zz-synthetic.dev\n/home/zzdev/acme-ledger/node_modules/terser-webpack-plugin/dist/index.js:763\n      const hooks = compiler.webpack.javascript.JavascriptModulesPlugin.getCompilationHooks(compilation);\n                                     ^\n\nTypeError: Cannot read properties of undefined (reading 'javascript')\n    at /home/zzdev/acme-ledger/node_modules/terser-webpack-plugin/dist/index.js:763:38\n    at SyncHook.eval [as call] (eval at create (/home/zzdev/acme-ledger/node_modules/tapable/lib/HookCodeFactory.js:19:10), <anonymous>:83:1)\n    at SyncHook.lazyCompileHook (/home/zzdev/acme-ledger/node_modules/tapable/lib/Hook.js:154:20)\n    at Compiler.newCompilation (/home/zzdev/acme-ledger/node_modules/webpack/lib/Compiler.js:631:26)\n    at /home/zzdev/acme-ledger/node_modules/webpack/lib/Compiler.js:667:29\n    at AsyncSeriesHook.eval [as callAsync] (eval at create (/home/zzdev/acme-ledger/node_modules/tapable/lib/HookCodeFactory.js:33:10), <anonymous>:6:1)\n    at AsyncSeriesHook.lazyCompileHook (/home/zzdev/acme-ledger/node_modules/tapable/lib/Hook.js:154:20)\n    at Compiler.compile (/home/zzdev/acme-ledger/node_modules/webpack/lib/Compiler.js:662:28)\n    at /home/zzdev/acme-ledger/node_modules/webpack/lib/Compiler.js:321:11\n    at Compiler.readRecords (/home/zzdev/acme-ledger/node_modules/webpack/lib/Compiler.js:529:11)\n",
+   "planted": [
+    "/home/zzdev",
+    "acme-ledger",
+    "ZzFakePassw0rd",
+    "db.zz-internal.corp",
+    "zz.dev@zz-synthetic.dev"
+   ],
+   "scrubbed": "boot DATABASE_URL=postgres://<SECRET>@<PRIVATE_HOST>:5432 user=<EMAIL>\n<LOCAL_PATH>/node_modules/terser-webpack-plugin/dist/index.js:763\n      const hooks = compiler.webpack.javascript.JavascriptModulesPlugin.getCompilationHooks(compilation);\n                                     ^\n\nTypeError: Cannot read properties of undefined (reading 'javascript')\n    at <LOCAL_PATH>/node_modules/terser-webpack-plugin/dist/index.js:763:38\n    at SyncHook.eval [as call] (eval at create (<LOCAL_PATH>/node_modules/tapable/lib/HookCodeFactory.js:19:10), <anonymous>:83:1)\n    at SyncHook.lazyCompileHook (<LOCAL_PATH>/node_modules/tapable/lib/Hook.js:154:20)\n    at Compiler.newCompilation (<LOCAL_PATH>/node_modules/webpack/lib/Compiler.js:631:26)\n    at <LOCAL_PATH>/node_modules/webpack/lib/Compiler.js:667:29\n    at AsyncSeriesHook.eval [as callAsync] (eval at create (<LOCAL_PATH>/node_modules/tapable/lib/HookCodeFactory.js:33:10), <anonymous>:6:1)\n    at AsyncSeriesHook.lazyCompileHook (<LOCAL_PATH>/node_modules/tapable/lib/Hook.js:154:20)\n    at Compiler.compile (<LOCAL_PATH>/node_modules/webpack/lib/Compiler.js:662:28)\n    at <LOCAL_PATH>/node_modules/webpack/lib/Compiler.js:321:11\n    at Compiler.readRecords (<LOCAL_PATH>/node_modules/webpack/lib/Compiler.js:529:11)\n"
+  },
+  "express-query-getter": {
+   "log": "boot DATABASE_URL=postgres://zz_admin:ZzFakePassw0rd@db.zz-internal.corp:5432/acme_ledger user=zz.dev@zz-synthetic.dev\nTypeError: Cannot set property query of #<IncomingMessage> which has only a getter\n    at /home/zzdev/acme-ledger/node_modules/express-mongo-sanitize/index.js:113:18\n    at Array.forEach (<anonymous>)\n    at /home/zzdev/acme-ledger/node_modules/express-mongo-sanitize/index.js:110:44\n    at Layer.handleRequest (/home/zzdev/acme-ledger/node_modules/router/lib/layer.js:169:33)\n    at trimPrefix (/home/zzdev/acme-ledger/node_modules/router/index.js:356:13)\n    at /home/zzdev/acme-ledger/node_modules/router/index.js:311:9\n    at processParams (/home/zzdev/acme-ledger/node_modules/router/index.js:619:12)\n    at next (/home/zzdev/acme-ledger/node_modules/router/index.js:305:5)\n    at Function.handle (/home/zzdev/acme-ledger/node_modules/router/index.js:187:3)\n    at Function.handle (/home/zzdev/acme-ledger/node_modules/express/lib/application.js:177:15)\n",
+   "planted": [
+    "/home/zzdev",
+    "acme-ledger",
+    "ZzFakePassw0rd",
+    "db.zz-internal.corp",
+    "zz.dev@zz-synthetic.dev"
+   ],
+   "scrubbed": "boot DATABASE_URL=postgres://<SECRET>@<PRIVATE_HOST>:5432 user=<EMAIL>\nTypeError: Cannot set property query of #<IncomingMessage> which has only a getter\n    at <LOCAL_PATH>/node_modules/express-mongo-sanitize/index.js:113:18\n    at Array.forEach (<anonymous>)\n    at <LOCAL_PATH>/node_modules/express-mongo-sanitize/index.js:110:44\n    at Layer.handleRequest (<LOCAL_PATH>/node_modules/router/lib/layer.js:169:33)\n    at trimPrefix (<LOCAL_PATH>/node_modules/router/index.js:356:13)\n    at <LOCAL_PATH>/node_modules/router/index.js:311:9\n    at processParams (<LOCAL_PATH>/node_modules/router/index.js:619:12)\n    at next (<LOCAL_PATH>/node_modules/router/index.js:305:5)\n    at Function.handle (<LOCAL_PATH>/node_modules/router/index.js:187:3)\n    at Function.handle (<LOCAL_PATH>/node_modules/express/lib/application.js:177:15)\n"
+  },
+  "express-status-type": {
+   "log": "boot DATABASE_URL=postgres://zz_admin:ZzFakePassw0rd@db.zz-internal.corp:5432/acme_ledger user=zz.dev@zz-synthetic.dev\nTypeError: Invalid status code: \"201\". Status code must be an integer.\n    at ServerResponse.status (/home/zzdev/acme-ledger/node_modules/express/lib/response.js:65:11)\n    at /home/zzdev/acme-ledger/app.js:2:75\n    at Layer.handleRequest (/home/zzdev/acme-ledger/node_modules/router/lib/layer.js:169:33)\n    at next (/home/zzdev/acme-ledger/node_modules/router/lib/route.js:163:13)\n    at Route.dispatch (/home/zzdev/acme-ledger/node_modules/router/lib/route.js:123:3)\n    at handle (/home/zzdev/acme-ledger/node_modules/router/index.js:449:11)\n    at Layer.handleRequest (/home/zzdev/acme-ledger/node_modules/router/lib/layer.js:169:33)\n    at /home/zzdev/acme-ledger/node_modules/router/index.js:309:15\n    at processParams (/home/zzdev/acme-ledger/node_modules/router/index.js:619:12)\n    at next (/home/zzdev/acme-ledger/node_modules/router/index.js:305:5)\n",
+   "planted": [
+    "/home/zzdev",
+    "acme-ledger",
+    "ZzFakePassw0rd",
+    "db.zz-internal.corp",
+    "zz.dev@zz-synthetic.dev"
+   ],
+   "scrubbed": "boot DATABASE_URL=postgres://<SECRET>@<PRIVATE_HOST>:5432 user=<EMAIL>\nTypeError: Invalid status code: \"201\". Status code must be an integer.\n    at ServerResponse.status (<LOCAL_PATH>/node_modules/express/lib/response.js:65:11)\n    at <LOCAL_PATH>:2:75\n    at Layer.handleRequest (<LOCAL_PATH>/node_modules/router/lib/layer.js:169:33)\n    at next (<LOCAL_PATH>/node_modules/router/lib/route.js:163:13)\n    at Route.dispatch (<LOCAL_PATH>/node_modules/router/lib/route.js:123:3)\n    at handle (<LOCAL_PATH>/node_modules/router/index.js:449:11)\n    at Layer.handleRequest (<LOCAL_PATH>/node_modules/router/lib/layer.js:169:33)\n    at <LOCAL_PATH>/node_modules/router/index.js:309:15\n    at processParams (<LOCAL_PATH>/node_modules/router/index.js:619:12)\n    at next (<LOCAL_PATH>/node_modules/router/index.js:305:5)\n"
+  }
+ }
+}

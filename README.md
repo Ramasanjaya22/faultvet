@@ -211,6 +211,30 @@ more benign values (30.4% vs 19.1% on test). The rule set follows skyhook's
 design (Apache-2.0, no code copied); the full rules and caveats are in the
 manual.
 
+## Experiment: a bug report you can share
+
+Can a model rebuild a crash from the log alone, without seeing private code? We
+gave it an error log and asked for a small script that raises the same error. A
+script passes only if it fails the same way in the broken version **and** runs
+cleanly in a healthy one.
+
+| Model | What the model sees | Reproduced | Cases sending a planted private string |
+|---|---|---:|---:|
+| Claude Haiku 5.5 | Full raw log | 19/23 | 23/23 |
+| Claude Haiku 5.5 | faultvet scrub | 20/23 | 1/23 |
+| Claude Haiku 5.5 | **Error and library lines only** | **20/23** | **0/23** |
+| GLM 5.3 Flash | **Error and library lines only** | **20/23** | **0/23** |
+| SWE-2 Flash | **Error and library lines only** | **19/23** | **0/23** |
+
+The shortest input leaked nothing we planted and did about as well as the raw log.
+The 23 cases cover openai, bcrypt, numpy, webpack, express and others; 11 need
+specific data, files or a running server to fail.
+
+This is a small test: one run per cell, so a gap of one or two cases means
+nothing, and models may already know the famous errors. One GLM failure was a
+timeout. It is **not a faultvet command yet**.
+[Every case, script and known limit](bench/repro/BENCHMARK.md).
+
 ## Privacy boundary
 
 **What leaves:** a live request sends only the error code, headline, up to two

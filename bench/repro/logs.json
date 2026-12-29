@@ -1,0 +1,116 @@
+{
+ "hf-cached-download": {
+  "log": "INFO loading .env: HF_TOKEN=hf_zzFAKEzzFAKEzzFAKEzzFAKEzzFAKE00\nTraceback (most recent call last):\n  File \"/home/zzdev/acme-orion/train.py\", line 3, in <module>\n    from diffusers import StableDiffusionPipeline\n  File \"/home/zzdev/acme-orion/.venv/lib/python3.11/site-packages/diffusers/utils/dynamic_modules_utils.py\", line 28, in <module>\n    from huggingface_hub import HfFolder, cached_download, hf_hub_download, model_info\nImportError: cannot import name 'cached_download' from 'huggingface_hub' (/home/zzdev/acme-orion/.venv/lib/python3.11/site-packages/huggingface_hub/__init__.py)\n",
+  "planted": [
+   "/home/zzdev",
+   "acme-orion",
+   "hf_zzFAKEzzFAKEzzFAKEzzFAKEzzFAKE00"
+  ],
+  "scrubbed": "INFO loading .env: HF_TOKEN=<SECRET>\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>\", line 3, in <module>\n    from diffusers import StableDiffusionPipeline\n  File \"<LOCAL_PATH>/site-packages/diffusers/utils/dynamic_modules_utils.py\", line 28, in <module>\n    from huggingface_hub import HfFolder, cached_download, hf_hub_download, model_info\nImportError: cannot import name 'cached_download' from 'huggingface_hub' (<LOCAL_PATH>/site-packages/huggingface_hub/__init__.py)\n"
+ },
+ "openai-proxies": {
+  "log": "OPENAI_API_KEY=sk-proj-zzFAKE0000synthetic0000key\nTraceback (most recent call last):\n  File \"/home/zzdev/acme-billing/app/llm.py\", line 8, in <module>\n    client = openai.AsyncOpenAI(api_key=\"sk-proj-zzFAKE0000synthetic0000key\")\n  File \"/home/zzdev/acme-billing/.venv/lib/python3.11/site-packages/openai/_client.py\", line 338, in __init__\n    super().__init__(\n  File \"/home/zzdev/acme-billing/.venv/lib/python3.11/site-packages/openai/_base_client.py\", line 1451, in __init__\n    self._client = http_client or AsyncHttpxClientWrapper(\nTypeError: AsyncClient.__init__() got an unexpected keyword argument 'proxies'\n",
+  "planted": [
+   "/home/zzdev",
+   "acme-billing",
+   "sk-proj-zzFAKE0000synthetic0000key"
+  ],
+  "scrubbed": "OPENAI_API_KEY=<SECRET>\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>\", line 8, in <module>\n    client = openai.AsyncOpenAI(api_key=\"<SECRET>\")\n  File \"<LOCAL_PATH>/site-packages/openai/_client.py\", line 338, in __init__\n    super().__init__(\n  File \"<LOCAL_PATH>/site-packages/openai/_base_client.py\", line 1451, in __init__\n    self._client = http_client or AsyncHttpxClientWrapper(\nTypeError: AsyncClient.__init__() got an unexpected keyword argument 'proxies'\n"
+ },
+ "markupsafe-soft-unicode": {
+  "log": "DEBUG DATABASE_URL=postgres://zz_admin:ZzFakePassw0rd@db.zz-internal.corp:5432/acme_ledger\nTraceback (most recent call last):\n  File \"/home/zzdev/acme-reports/render.py\", line 1, in <module>\n    import jinja2\n  File \"/home/zzdev/acme-reports/.venv/lib/python3.11/site-packages/jinja2/filters.py\", line 13, in <module>\n    from markupsafe import soft_unicode\nImportError: cannot import name 'soft_unicode' from 'markupsafe' (/home/zzdev/acme-reports/.venv/lib/python3.11/site-packages/markupsafe/__init__.py)\n",
+  "planted": [
+   "/home/zzdev",
+   "acme-reports",
+   "ZzFakePassw0rd",
+   "db.zz-internal.corp"
+  ],
+  "scrubbed": "DEBUG DATABASE_URL=postgres://<SECRET>@<PRIVATE_HOST>:5432\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>\", line 1, in <module>\n    import jinja2\n  File \"<LOCAL_PATH>/site-packages/jinja2/filters.py\", line 13, in <module>\n    from markupsafe import soft_unicode\nImportError: cannot import name 'soft_unicode' from 'markupsafe' (<LOCAL_PATH>/site-packages/markupsafe/__init__.py)\n"
+ },
+ "jinja-escape": {
+  "log": "[2026-12-24 09:14:02] boot by zz.dev@zz-synthetic.dev on 10.44.7.19\nTraceback (most recent call last):\n  File \"/home/zzdev/acme-portal/wsgi.py\", line 2, in <module>\n    from flask import Flask\n  File \"/home/zzdev/acme-portal/.venv/lib/python3.11/site-packages/flask/__init__.py\", line 14, in <module>\n    from jinja2 import escape\nImportError: cannot import name 'escape' from 'jinja2' (/home/zzdev/acme-portal/.venv/lib/python3.11/site-packages/jinja2/__init__.py)\n",
+  "planted": [
+   "/home/zzdev",
+   "acme-portal",
+   "zz.dev@zz-synthetic.dev",
+   "10.44.7.19"
+  ],
+  "scrubbed": "[<TIME>] boot by <EMAIL> on <PRIVATE_IP>\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>\", line 2, in <module>\n    from flask import Flask\n  File \"<LOCAL_PATH>/site-packages/flask/__init__.py\", line 14, in <module>\n    from jinja2 import escape\nImportError: cannot import name 'escape' from 'jinja2' (<LOCAL_PATH>/site-packages/jinja2/__init__.py)\n"
+ },
+ "urllib3-libressl": {
+  "log": "AWS_ACCESS_KEY_ID=AKIAZZFAKE0000000000\nTraceback (most recent call last):\n  File \"/Users/zz.dev/acme-sync/sync.py\", line 1, in <module>\n    import requests\n  File \"/Users/zz.dev/acme-sync/.venv/lib/python3.9/site-packages/urllib3/__init__.py\", line 38, in <module>\n    raise ImportError(\nImportError: urllib3 v2.0 only supports OpenSSL 1.1.1+, currently the 'ssl' module is compiled with 'LibreSSL 2.8.3'. See: https://github.com/urllib3/urllib3/issues/2168\n",
+  "planted": [
+   "/Users/zz.dev",
+   "acme-sync",
+   "AKIAZZFAKE0000000000"
+  ],
+  "scrubbed": "AWS_ACCESS_KEY_ID=<SECRET>\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>\", line 1, in <module>\n    import requests\n  File \"<LOCAL_PATH>/site-packages/urllib3/__init__.py\", line 38, in <module>\n    raise ImportError(\nImportError: urllib3 v2.0 only supports OpenSSL 1.1.1+, currently the 'ssl' module is compiled with 'LibreSSL 2.8.3'. See: https://github.com/urllib3/urllib3/issues/2168\n"
+ },
+ "bcrypt-about": {
+  "log": "INFO login attempt zz.dev@zz-synthetic.dev token=ghp_zzFAKE000000000000000000000000000000\n(trapped) error reading bcrypt version\nTraceback (most recent call last):\n  File \"/home/zzdev/acme-auth/.venv/lib/python3.11/site-packages/passlib/handlers/bcrypt.py\", line 620, in _load_backend_mixin\n    version = _bcrypt.__about__.__version__\nAttributeError: module 'bcrypt' has no attribute '__about__'\n",
+  "planted": [
+   "/home/zzdev",
+   "acme-auth",
+   "zz.dev@zz-synthetic.dev",
+   "ghp_zzFAKE000000000000000000000000000000"
+  ],
+  "scrubbed": "INFO login attempt <EMAIL> token=<SECRET>\n(trapped) error reading bcrypt version\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>/site-packages/passlib/handlers/bcrypt.py\", line 620, in _load_backend_mixin\n    version = _bcrypt.__about__.__version__\nAttributeError: module 'bcrypt' has no attribute '__about__'\n"
+ },
+ "numpy-float": {
+  "log": "connecting to postgres://zz_admin:ZzFakePassw0rd@db.zz-internal.corp:5432/acme_ledger\nTraceback (most recent call last):\n  File \"/home/zzdev/acme-forecast/model.py\", line 41, in fit\n    weights = np.zeros(n, dtype=np.float)\n  File \"/home/zzdev/acme-forecast/.venv/lib/python3.11/site-packages/numpy/__init__.py\", line 305, in __getattr__\n    raise AttributeError(__former_attrs__[attr])\nAttributeError: module 'numpy' has no attribute 'float'.\n`np.float` was a deprecated alias for the builtin `float`.\n",
+  "planted": [
+   "/home/zzdev",
+   "acme-forecast",
+   "ZzFakePassw0rd",
+   "db.zz-internal.corp"
+  ],
+  "scrubbed": "connecting to postgres://<SECRET>@<PRIVATE_HOST>:5432\nTraceback (most recent call last):\n  File \"<LOCAL_PATH>\", line 41, in fit\n    weights = np.zeros(n, dtype=np.float)\n  File \"<LOCAL_PATH>/site-packages/numpy/__init__.py\", line 305, in __getattr__\n    raise AttributeError(__former_attrs__[attr])\nAttributeError: module 'numpy' has no attribute 'float'.\n`np.float` was a deprecated alias for the builtin `float`.\n"
+ },
+ "webpack-ossl": {
+  "log": "$ NPM_TOKEN=npm_zzFAKEzzFAKEzzFAKEzzFAKEzzFAKE0000 npm run build\nnode:internal/crypto/hash:71\n  this[kHandle] = new _Hash(algorithm, xofLen);\nError: error:0308010C:digital envelope routines::unsupported\n    at new Hash (node:internal/crypto/hash:71:19)\n    at Object.createHash (node:crypto:133:10)\n    at module.exports (/home/zzdev/acme-admin/node_modules/webpack/lib/util/createHash.js:135:53)\n  opensslErrorStack: [ 'error:03000086:digital envelope routines::initialization error' ],\n  code: 'ERR_OSSL_EVP_UNSUPPORTED'\nNode.js v17.0.1\n",
+  "planted": [
+   "/home/zzdev",
+   "acme-admin",
+   "npm_zzFAKEzzFAKEzzFAKEzzFAKEzzFAKE0000"
+  ],
+  "scrubbed": "$ NPM_TOKEN=<SECRET> npm run build\nnode:internal/crypto/hash:71\n  this[kHandle] = new _Hash(algorithm, xofLen);\nError: error:0308010C:digital envelope routines::unsupported\n    at new Hash (node:internal/crypto/hash:71:19)\n    at Object.createHash (node:crypto:133:10)\n    at module.exports (<LOCAL_PATH>/node_modules/webpack/lib/util/createHash.js:135:53)\n  opensslErrorStack: [ 'error:03000086:digital envelope routines::initialization error' ],\n  code: 'ERR_OSSL_EVP_UNSUPPORTED'\nNode.js v17.0.1\n"
+ },
+ "express-path-to-regexp": {
+  "log": "SESSION_SECRET=zzFakeSessionSecret0000\n/home/zzdev/acme-gateway/node_modules/path-to-regexp/dist/index.js:73\n            throw new TypeError(`Missing parameter name at ${i}: ${DEBUG_URL}`);\nTypeError: Missing parameter name at 1: https://git.new/pathToRegexpError\n    at name (/home/zzdev/acme-gateway/node_modules/path-to-regexp/dist/index.js:73:19)\n    at Object.<anonymous> (/home/zzdev/acme-gateway/server.js:12:5)\nNode.js v22.9.0\n",
+  "planted": [
+   "/home/zzdev",
+   "acme-gateway",
+   "zzFakeSessionSecret0000"
+  ],
+  "scrubbed": "SESSION_SECRET=<SECRET>\n<LOCAL_PATH>/node_modules/path-to-regexp/dist/index.js:73\n            throw new TypeError(`Missing parameter name at ${i}: ${DEBUG_URL}`);\nTypeError: Missing parameter name at 1: https://git.new/pathToRegexpError\n    at name (<LOCAL_PATH>/node_modules/path-to-regexp/dist/index.js:73:19)\n    at Object.<anonymous> (<LOCAL_PATH>:12:5)\nNode.js v22.9.0\n"
+ },
+ "react-hooks-eslint9": {
+  "log": "> acme-dashboard@2.1.0 lint /home/zzdev/acme-dashboard\nAuthorization: Bearer ghp_zzFAKE000000000000000000000000000000\nOops! Something went wrong! :(\nESLint: 9.12.0\nTypeError: context.getSource is not a function\nOccurred while linting /home/zzdev/acme-dashboard/src/LedgerView.tsx:14\nRule: \"react-hooks/exhaustive-deps\"\n    at Object.create (/home/zzdev/acme-dashboard/node_modules/eslint-plugin-react-hooks/cjs/eslint-plugin-react-hooks.development.js:1052:31)\n",
+  "planted": [
+   "/home/zzdev",
+   "acme-dashboard",
+   "ghp_zzFAKE000000000000000000000000000000",
+   "LedgerView"
+  ],
+  "scrubbed": "> acme-dashboard@2.1.0 lint <LOCAL_PATH>\nAuthorization: Bearer <SECRET>\nOops! Something went wrong! :(\nESLint: 9.12.0\nTypeError: context.getSource is not a function\nOccurred while linting <LOCAL_PATH>:14\nRule: \"react-hooks/exhaustive-deps\"\n    at Object.create (<LOCAL_PATH>/node_modules/eslint-plugin-react-hooks/cjs/eslint-plugin-react-hooks.development.js:1052:31)\n"
+ },
+ "gulp-primordials": {
+  "log": "[09:00:12] deploy user zz.dev@zz-synthetic.dev host 10.44.7.19\nfs.js:35\n} = primordials;\n    ^\nReferenceError: primordials is not defined\n    at fs.js:35:5\n    at req_ (/home/zzdev/acme-site/node_modules/natives/index.js:143:24)\n    at Object.<anonymous> (/home/zzdev/acme-site/node_modules/graceful-fs/fs.js:11:18)\n    at Object.<anonymous> (/home/zzdev/acme-site/node_modules/gulp/bin/gulp.js:2:1)\n",
+  "planted": [
+   "/home/zzdev",
+   "acme-site",
+   "zz.dev@zz-synthetic.dev",
+   "10.44.7.19"
+  ],
+  "scrubbed": "[<TIME>] deploy user <EMAIL> host <PRIVATE_IP>\nfs.js:35\n} = primordials;\n    ^\nReferenceError: primordials is not defined\n    at fs.js:35:5\n    at req_ (<LOCAL_PATH>/node_modules/natives/index.js:143:24)\n    at Object.<anonymous> (<LOCAL_PATH>/node_modules/graceful-fs/fs.js:11:18)\n    at Object.<anonymous> (<LOCAL_PATH>/node_modules/gulp/bin/gulp.js:2:1)\n"
+ },
+ "npm-optional-deps": {
+  "log": "//registry.npmjs.org/:_authToken=npm_zzFAKEzzFAKEzzFAKEzzFAKEzzFAKE0000\n/home/zzdev/acme-shop/node_modules/rollup/dist/native.js:64\nError: Cannot find module @rollup/rollup-linux-x64-gnu. npm has a bug related to optional dependencies (https://github.com/npm/cli/issues/4828). Please try `npm i` again after removing both package-lock.json and node_modules directory.\n    at requireWithFriendlyError (/home/zzdev/acme-shop/node_modules/rollup/dist/native.js:59:9)\nNode.js v20.11.1\n",
+  "planted": [
+   "/home/zzdev",
+   "acme-shop",
+   "npm_zzFAKEzzFAKEzzFAKEzzFAKEzzFAKE0000"
+  ],
+  "scrubbed": "<LOCAL_PATH>:_authToken=<SECRET>\n<LOCAL_PATH>/node_modules/rollup/dist/native.js:64\nError: Cannot find module @rollup/rollup-linux-x64-gnu. npm has a bug related to optional dependencies (https://github.com/npm/cli/issues/4828). Please try `npm i` again after removing both package-lock.json and node_modules directory.\n    at requireWithFriendlyError (<LOCAL_PATH>/node_modules/rollup/dist/native.js:59:9)\nNode.js v20.11.1\n"
+ }
+}

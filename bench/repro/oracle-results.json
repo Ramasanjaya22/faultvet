@@ -1,0 +1,122 @@
+{
+ "hf-cached-download": {
+  "same_error": true,
+  "fixed_ok": true,
+  "broken_tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 1, in <module>\n    from huggingface_hub import cached_download\nImportError: cannot import name 'cached_download' from 'huggingface_hub' (/deps/huggingface_hub/__init__.py)\n",
+  "fixed_tail": "",
+  "exits": [
+   1,
+   0
+  ]
+ },
+ "openai-proxies": {
+  "same_error": true,
+  "fixed_ok": true,
+  "broken_tail": " __init__\n    self._client = http_client or AsyncHttpxClientWrapper(\n                                  ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/deps/openai/_base_client.py\", line 1335, in __init__\n    super().__init__(**kwargs)\nTypeError: AsyncClient.__init__() got an unexpected keyword argument 'proxies'\n",
+  "fixed_tail": "",
+  "exits": [
+   1,
+   0
+  ]
+ },
+ "markupsafe-soft-unicode": {
+  "same_error": true,
+  "fixed_ok": true,
+  "broken_tail": "s/jinja2/defaults.py\", line 3, in <module>\n    from .filters import FILTERS as DEFAULT_FILTERS  # noqa: F401\n  File \"/deps/jinja2/filters.py\", line 13, in <module>\n    from markupsafe import soft_unicode\nImportError: cannot import name 'soft_unicode' from 'markupsafe' (/deps/markupsafe/__init__.py)\n",
+  "fixed_tail": "",
+  "exits": [
+   1,
+   0
+  ]
+ },
+ "jinja-escape": {
+  "same_error": true,
+  "fixed_ok": true,
+  "broken_tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 1, in <module>\n    from flask import Flask\n  File \"/deps/flask/__init__.py\", line 14, in <module>\n    from jinja2 import escape\nImportError: cannot import name 'escape' from 'jinja2' (/deps/jinja2/__init__.py)\n",
+  "fixed_tail": "",
+  "exits": [
+   1,
+   0
+  ]
+ },
+ "urllib3-libressl": {
+  "same_error": true,
+  "fixed_ok": true,
+  "broken_tail": "k/repro.py\", line 4, in <module>\n    import urllib3\n  File \"/deps/urllib3/__init__.py\", line 38, in <module>\n    raise ImportError(\nImportError: urllib3 v2.0 only supports OpenSSL 1.1.1+, currently the 'ssl' module is compiled with LibreSSL 2.8.3. See: https://github.com/urllib3/urllib3/issues/2168\n",
+  "fixed_tail": "",
+  "exits": [
+   1,
+   0
+  ]
+ },
+ "bcrypt-about": {
+  "same_error": true,
+  "fixed_ok": true,
+  "broken_tail": "(trapped) error reading bcrypt version\nTraceback (most recent call last):\n  File \"/deps/passlib/handlers/bcrypt.py\", line 620, in _load_backend_mixin\n    version = _bcrypt.__about__.__version__\n              ^^^^^^^^^^^^^^^^^\nAttributeError: module 'bcrypt' has no attribute '__about__'\n",
+  "fixed_tail": "",
+  "exits": [
+   0,
+   0
+  ]
+ },
+ "numpy-float": {
+  "same_error": true,
+  "fixed_ok": true,
+  "broken_tail": "e \"/work/repro.py\", line 2, in <module>\n    np.zeros(2, dtype=np.float)\n                      ^^^^^^^^\n  File \"/deps/numpy/__init__.py\", line 284, in __getattr__\n    raise AttributeError(\"module {!r} has no attribute \"\nAttributeError: module 'numpy' has no attribute 'float'. Did you mean: 'cfloat'?\n",
+  "fixed_tail": "se `float` by itself. Doing this will not modify any behavior and is safe. If you specifically wanted the numpy scalar type, use `np.float64` here.\nDeprecated in NumPy 1.20; for more details and guidance: https://numpy.org/devdocs/release/1.20.0-notes.html#deprecations\n  np.zeros(2, dtype=np.float)\n",
+  "exits": [
+   1,
+   0
+  ]
+ },
+ "webpack-ossl": {
+  "same_error": true,
+  "fixed_ok": true,
+  "broken_tail": "NormalModule.js:827:5\n    at /deps/node_modules/loader-runner/lib/LoaderRunner.js:534:3 {\n  opensslErrorStack: [ 'error:03000086:digital envelope routines::initialization error' ],\n  library: 'digital envelope routines',\n  reason: 'unsupported',\n  code: 'ERR_OSSL_EVP_UNSUPPORTED'\n}\n\nNode.js v17.0.1\n",
+  "fixed_tail": "",
+  "exits": [
+   1,
+   0
+  ]
+ },
+ "express-path-to-regexp": {
+  "same_error": true,
+  "fixed_ok": true,
+  "broken_tail": "de_modules/path-to-regexp/dist/index.js:141:30)\n    at consume (/deps/node_modules/path-to-regexp/dist/index.js:166:29)\n    at parse (/deps/node_modules/path-to-regexp/dist/index.js:197:20)\n    at /deps/node_modules/path-to-regexp/dist/index.js:308:74\n    at Array.map (<anonymous>)\n\nNode.js v22.9.0\n",
+  "fixed_tail": "",
+  "exits": [
+   1,
+   0
+  ]
+ },
+ "react-hooks-eslint9": {
+  "same_error": true,
+  "fixed_ok": true,
+  "broken_tail": "      start: 0,\n            end: 51,\n            loc: [SourceLocation],\n            range: [Array],\n            body: [Array],\n            sourceType: 'module',\n            comments: [],\n            tokens: [Array],\n            parent: null\n          }\n        }\n      }\n    }\n  }\n}\n\nNode.js v22.9.0\n",
+  "fixed_tail": "",
+  "exits": [
+   1,
+   0
+  ]
+ },
+ "gulp-primordials": {
+  "same_error": true,
+  "fixed_ok": true,
+  "broken_tail": "xtensions..js (internal/modules/cjs/loader.js:1027:10)\n    at Module.load (internal/modules/cjs/loader.js:863:32)\n    at Function.Module._load (internal/modules/cjs/loader.js:708:14)\n    at Module.require (internal/modules/cjs/loader.js:887:19)\n    at require (internal/modules/cjs/helpers.js:74:18)\n",
+  "fixed_tail": "",
+  "exits": [
+   1,
+   0
+  ]
+ },
+ "npm-optional-deps": {
+  "same_error": true,
+  "fixed_ok": true,
+  "broken_tail": "OT_FOUND',\n    requireStack: [\n      '/deps/node_modules/rollup/dist/native.js',\n      '/deps/node_modules/rollup/dist/shared/parseAst.js',\n      '/deps/node_modules/rollup/dist/shared/rollup.js',\n      '/deps/node_modules/rollup/dist/rollup.js',\n      '/work/repro.js'\n    ]\n  }\n}\n\nNode.js v20.11.1\n",
+  "fixed_tail": "",
+  "exits": [
+   1,
+   0
+  ]
+ }
+}

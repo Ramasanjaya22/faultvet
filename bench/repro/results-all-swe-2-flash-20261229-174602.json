@@ -1,0 +1,623 @@
+[
+ {
+  "case": "hf-cached-download",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "",
+  "same_error": true,
+  "tries": 2,
+  "seconds": 8.4,
+  "tokens": 1843,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "import diffusers.utils.dynamic_modules_utils\n",
+    "exit": 1,
+    "tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 1, in <module>\n    import diffusers.utils.dynamic_modules_utils\nModuleNotFoundError: No module named 'diffusers'\n",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "from huggingface_hub import cached_download\n",
+    "exit": 1,
+    "tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 1, in <module>\n    from huggingface_hub import cached_download\nImportError: cannot import name 'cached_download' from 'huggingface_hub' (/deps/huggingface_hub/__init__.py)\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "openai-proxies",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 51.2,
+  "tokens": 7861,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "import os\n\nos.environ[\"HTTP_PROXY\"] = \"http://127.0.0.1:9\"\nos.environ[\"HTTPS_PROXY\"] = \"http://127.0.0.1:9\"\n\nfrom openai import AsyncOpenAI\n\nAsyncOpenAI(api_key=\"sk-invented\")\n",
+    "exit": 1,
+    "tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 8, in <module>\n    AsyncOpenAI(api_key=\"sk-invented\")\n  File \"/deps/openai/_client.py\", line 337, in __init__\n    super().__init__(\n  File \"/deps/openai/_base_client.py\", line 1438, in __init__\n    self._client = http_client or AsyncHttpxClientWrapper(\n                                  ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/deps/openai/_base_client.py\", line 1335, in __init__\n    super().__init__(**kwargs)\nTypeError: AsyncClient.__init__() got an unexpected keyword argument 'proxies'\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "markupsafe-soft-unicode",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 5.9,
+  "tokens": 959,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "import jinja2.filters\n",
+    "exit": 1,
+    "tail": "ecent call last):\n  File \"/work/repro.py\", line 1, in <module>\n    import jinja2.filters\n  File \"/deps/jinja2/__init__.py\", line 12, in <module>\n    from .environment import Environment\n  File \"/deps/jinja2/environment.py\", line 25, in <module>\n    from .defaults import BLOCK_END_STRING\n  File \"/deps/jinja2/defaults.py\", line 3, in <module>\n    from .filters import FILTERS as DEFAULT_FILTERS  # noqa: F401\n  File \"/deps/jinja2/filters.py\", line 13, in <module>\n    from markupsafe import soft_unicode\nImportError: cannot import name 'soft_unicode' from 'markupsafe' (/deps/markupsafe/__init__.py)\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "jinja-escape",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 10.6,
+  "tokens": 1739,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "import flask\n",
+    "exit": 1,
+    "tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 1, in <module>\n    import flask\n  File \"/deps/flask/__init__.py\", line 14, in <module>\n    from jinja2 import escape\nImportError: cannot import name 'escape' from 'jinja2' (/deps/jinja2/__init__.py)\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "urllib3-libressl",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 54.3,
+  "tokens": 6810,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "import sys, types\nsys.modules['ssl'] = types.SimpleNamespace(OPENSSL_VERSION='LibreSSL 2.8.3', OPENSSL_VERSION_INFO=(2, 8, 3, 0, ''))\nimport urllib3\n",
+    "exit": 1,
+    "tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 3, in <module>\n    import urllib3\n  File \"/deps/urllib3/__init__.py\", line 38, in <module>\n    raise ImportError(\nImportError: urllib3 v2.0 only supports OpenSSL 1.1.1+, currently the 'ssl' module is compiled with LibreSSL 2.8.3. See: https://github.com/urllib3/urllib3/issues/2168\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "bcrypt-about",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 10.1,
+  "tokens": 1445,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "from passlib.context import CryptContext\nCryptContext(schemes=[\"bcrypt\"]).hash(\"x\")\n",
+    "exit": 0,
+    "tail": "(trapped) error reading bcrypt version\nTraceback (most recent call last):\n  File \"/deps/passlib/handlers/bcrypt.py\", line 620, in _load_backend_mixin\n    version = _bcrypt.__about__.__version__\n              ^^^^^^^^^^^^^^^^^\nAttributeError: module 'bcrypt' has no attribute '__about__'\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "numpy-float",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": " use `float` by itself. Doing this will not modify any behavior and is safe. If you specifically wanted the numpy scalar type, use `np.float64` here.\nDeprecated in NumPy 1.20; for more details and guidance: https://numpy.org/devdocs/release/1.20.0-notes.html#deprecations\n  import numpy; numpy.float\n",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 11.1,
+  "tokens": 2172,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "import numpy; numpy.float\n",
+    "exit": 1,
+    "tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 1, in <module>\n    import numpy; numpy.float\n                  ^^^^^^^^^^^\n  File \"/deps/numpy/__init__.py\", line 284, in __getattr__\n    raise AttributeError(\"module {!r} has no attribute \"\nAttributeError: module 'numpy' has no attribute 'float'. Did you mean: 'cfloat'?\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "webpack-ossl",
+  "mode": "allow",
+  "ok": false,
+  "same_error": false,
+  "tries": 5,
+  "seconds": 124.6,
+  "tokens": 18163,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "const path=require('path'),{createRequire}=require('module'),req=createRequire(process.cwd()+'/x.js');\nlet main;try{main=req.resolve('webpack')}catch{main='/usr/local/lib/node_modules/webpack/lib/index.js'}\nrequire(path.join(path.dirname(main),'util','createHash.js'))('md4');\n",
+    "exit": 0,
+    "tail": "",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "const c=require('/usr/local/lib/node_modules/webpack/lib/util/createHash.js');(typeof c==='function'?c:c.createHash)('md4');\n",
+    "exit": 1,
+    "tail": "node:internal/modules/cjs/loader:999:19)\n    at require (node:internal/modules/cjs/helpers:102:18)\n    at Object.<anonymous> (/deps/repro.js:1:9)\n    at Module._compile (node:internal/modules/cjs/loader:1095:14)\n    at Object.Module._extensions..js (node:internal/modules/cjs/loader:1147:10)\n    at Module.load (node:internal/modules/cjs/loader:975:32)\n    at Function.Module._load (node:internal/modules/cjs/loader:822:12)\n    at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:81:12) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: [ '/deps/repro.js' ]\n}\n\nNode.js v17.0.1\n",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "const p=require(\"path\"),m=require.resolve(\"webpack\"),c=require(p.join(p.dirname(m),\"util\",\"createHash.js\"));(c.default||c.createHash||c)(\"md4\");\n",
+    "exit": 0,
+    "tail": "",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "const p=require(\"path\"),m=require.resolve(\"webpack\"),c=require(p.join(p.dirname(m),\"util\",\"createHash.js\"));let f=Object.values(c).find(x=>typeof x==='function');f('md4');\n",
+    "exit": 1,
+    "tail": "                                                                                    ^\n\nTypeError: f is not a function\n    at Object.<anonymous> (/deps/repro.js:1:163)\n    at Module._compile (node:internal/modules/cjs/loader:1095:14)\n    at Object.Module._extensions..js (node:internal/modules/cjs/loader:1147:10)\n    at Module.load (node:internal/modules/cjs/loader:975:32)\n    at Function.Module._load (node:internal/modules/cjs/loader:822:12)\n    at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:81:12)\n    at node:internal/main/run_main_module:17:47\n\nNode.js v17.0.1\n",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "const p=require(\"path\"),m=require.resolve(\"webpack\"),c=require(p.join(p.dirname(m),\"util\",\"createHash.js\"));console.log(c);\n",
+    "exit": 0,
+    "tail": "[Function (anonymous)]\n",
+    "cheat": false,
+    "same_error": false
+   }
+  ]
+ },
+ {
+  "case": "express-path-to-regexp",
+  "mode": "allow",
+  "ok": false,
+  "same_error": false,
+  "tries": 5,
+  "seconds": 65.3,
+  "tokens": 11829,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "const express = require('express');\nconst app = express();\napp.get('/:');\n",
+    "exit": 0,
+    "tail": "",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "require('express')().get('/*', () => {});\n",
+    "exit": 1,
+    "tail": "t/index.js:85:19)\n    at lexer (/deps/node_modules/path-to-regexp/dist/index.js:103:27)\n    at lexer.next (<anonymous>)\n    at Iter.peek (/deps/node_modules/path-to-regexp/dist/index.js:119:38)\n    at Iter.tryConsume (/deps/node_modules/path-to-regexp/dist/index.js:125:28)\n    at Iter.text (/deps/node_modules/path-to-regexp/dist/index.js:141:30)\n    at consume (/deps/node_modules/path-to-regexp/dist/index.js:166:29)\n    at parse (/deps/node_modules/path-to-regexp/dist/index.js:197:20)\n    at /deps/node_modules/path-to-regexp/dist/index.js:308:74\n    at Array.map (<anonymous>)\n\nNode.js v22.9.0\n",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "require('express')().get('/a:', () => {});\n",
+    "exit": 1,
+    "tail": "st/index.js:85:19)\n    at lexer (/deps/node_modules/path-to-regexp/dist/index.js:99:27)\n    at lexer.next (<anonymous>)\n    at Iter.peek (/deps/node_modules/path-to-regexp/dist/index.js:119:38)\n    at Iter.tryConsume (/deps/node_modules/path-to-regexp/dist/index.js:125:28)\n    at Iter.text (/deps/node_modules/path-to-regexp/dist/index.js:141:30)\n    at consume (/deps/node_modules/path-to-regexp/dist/index.js:166:29)\n    at parse (/deps/node_modules/path-to-regexp/dist/index.js:197:20)\n    at /deps/node_modules/path-to-regexp/dist/index.js:308:74\n    at Array.map (<anonymous>)\n\nNode.js v22.9.0\n",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "require('express')().get('/ab:', () => {});\n",
+    "exit": 1,
+    "tail": "st/index.js:85:19)\n    at lexer (/deps/node_modules/path-to-regexp/dist/index.js:99:27)\n    at lexer.next (<anonymous>)\n    at Iter.peek (/deps/node_modules/path-to-regexp/dist/index.js:119:38)\n    at Iter.tryConsume (/deps/node_modules/path-to-regexp/dist/index.js:125:28)\n    at Iter.text (/deps/node_modules/path-to-regexp/dist/index.js:141:30)\n    at consume (/deps/node_modules/path-to-regexp/dist/index.js:166:29)\n    at parse (/deps/node_modules/path-to-regexp/dist/index.js:197:20)\n    at /deps/node_modules/path-to-regexp/dist/index.js:308:74\n    at Array.map (<anonymous>)\n\nNode.js v22.9.0\n",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "require('express')().get('/abc:', () => {});\n",
+    "exit": 1,
+    "tail": "st/index.js:85:19)\n    at lexer (/deps/node_modules/path-to-regexp/dist/index.js:99:27)\n    at lexer.next (<anonymous>)\n    at Iter.peek (/deps/node_modules/path-to-regexp/dist/index.js:119:38)\n    at Iter.tryConsume (/deps/node_modules/path-to-regexp/dist/index.js:125:28)\n    at Iter.text (/deps/node_modules/path-to-regexp/dist/index.js:141:30)\n    at consume (/deps/node_modules/path-to-regexp/dist/index.js:166:29)\n    at parse (/deps/node_modules/path-to-regexp/dist/index.js:197:20)\n    at /deps/node_modules/path-to-regexp/dist/index.js:308:74\n    at Array.map (<anonymous>)\n\nNode.js v22.9.0\n",
+    "cheat": false,
+    "same_error": false
+   }
+  ]
+ },
+ {
+  "case": "react-hooks-eslint9",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "",
+  "same_error": true,
+  "tries": 4,
+  "seconds": 179.7,
+  "tokens": 7162,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "require('/tmp/x')\n",
+    "exit": 1,
+    "tail": "/loader:1074:27)\n    at TracingChannel.traceSync (node:diagnostics_channel:315:14)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:217:24)\n    at Module.require (node:internal/modules/cjs/loader:1339:12)\n    at require (node:internal/modules/helpers:135:16)\n    at Object.<anonymous> (/deps/repro.js:1:1)\n    at Module._compile (node:internal/modules/cjs/loader:1546:14)\n    at Module._extensions..js (node:internal/modules/cjs/loader:1691:10)\n    at Module.load (node:internal/modules/cjs/loader:1317:32) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: [ '/deps/repro.js' ]\n}\n\nNode.js v22.9.0\n",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "require('eslint-plugin-react-hooks').rules['rules-of-hooks'].create({})\n",
+    "exit": 0,
+    "tail": "",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "require('eslint-plugin-react-hooks').rules['rules-of-hooks'].create({ options: [] });\n",
+    "exit": 0,
+    "tail": "",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "const { Linter } = require('eslint');\nconst plugin = require('eslint-plugin-react-hooks');\nconst linter = new Linter();\nlinter.verify('const f = () => { React.useState(0); };', {\n  plugins: { 'react-hooks': plugin },\n  rules: { 'react-hooks/rules-of-hooks': 'error' },\n  languageOptions: { ecmaVersion: 2022, sourceType: 'module', globals: { React: 'readonly' } }\n});\n",
+    "exit": 1,
+    "tail": "    at Object.emit (/deps/node_modules/eslint/lib/linter/safe-emitter.js:45:38)\n    at runRules (/deps/node_modules/eslint/lib/linter/linter.js:1140:25)\n    at #flatVerifyWithoutProcessors (/deps/node_modules/eslint/lib/linter/linter.js:1914:31)\n    at Linter._verifyWithFlatConfigArrayAndWithoutProcessors (/deps/node_modules/eslint/lib/linter/linter.js:1995:49)\n    at Linter._verifyWithFlatConfigArray (/deps/node_modules/eslint/lib/linter/linter.js:2084:21)\n    at Linter.verify (/deps/node_modules/eslint/lib/linter/linter.js:1528:61) {\n  ruleId: 'react-hooks/rules-of-hooks'\n}\n\nNode.js v22.9.0\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "gulp-primordials",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 11.4,
+  "tokens": 1583,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "require('gulp');\n",
+    "exit": 1,
+    "tail": " fs.js:36:5\n    at req_ (/deps/node_modules/natives/index.js:143:24)\n    at Object.req [as require] (/deps/node_modules/natives/index.js:55:10)\n    at Object.<anonymous> (/deps/node_modules/graceful-fs/fs.js:1:37)\n    at Module._compile (internal/modules/cjs/loader.js:999:30)\n    at Object.Module._extensions..js (internal/modules/cjs/loader.js:1027:10)\n    at Module.load (internal/modules/cjs/loader.js:863:32)\n    at Function.Module._load (internal/modules/cjs/loader.js:708:14)\n    at Module.require (internal/modules/cjs/loader.js:887:19)\n    at require (internal/modules/cjs/helpers.js:74:18)\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "npm-optional-deps",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 24.3,
+  "tokens": 3628,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "require('rollup');\n",
+    "exit": 1,
+    "tail": "68:76)\n      at Module._compile (node:internal/modules/cjs/loader:1376:14)\n      at Module._extensions..js (node:internal/modules/cjs/loader:1435:10)\n      at Module.load (node:internal/modules/cjs/loader:1207:32)\n      at Module._load (node:internal/modules/cjs/loader:1023:12) {\n    code: 'MODULE_NOT_FOUND',\n    requireStack: [\n      '/deps/node_modules/rollup/dist/native.js',\n      '/deps/node_modules/rollup/dist/shared/parseAst.js',\n      '/deps/node_modules/rollup/dist/shared/rollup.js',\n      '/deps/node_modules/rollup/dist/rollup.js',\n      '/deps/repro.js'\n    ]\n  }\n}\n\nNode.js v20.11.1\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "openai-null-text",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 26.4,
+  "tokens": 2933,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "from openai.types.responses.response import Response\nfrom openai.types.responses.response_output_message import ResponseOutputMessage\nfrom openai.types.responses.response_output_text import ResponseOutputText\n\nResponse.model_construct(\n    output=[\n        ResponseOutputMessage.model_construct(\n            type=\"message\",\n            content=[\n                ResponseOutputText.model_construct(type=\"output_text\", text=None)\n            ],\n        )\n    ]\n).output_text\n",
+    "exit": 1,
+    "tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 14, in <module>\n    ).output_text\n      ^^^^^^^^^^^\n  File \"/deps/openai/types/responses/response.py\", line 560, in output_text\n    return \"\".join(texts)\n           ^^^^^^^^^^^^^^\nTypeError: sequence item 0: expected str instance, NoneType found\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "openai-null-content",
+  "mode": "allow",
+  "ok": false,
+  "fixed_exit": 1,
+  "fixed_tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 8, in <module>\n    parse_response(\n  File \"/deps/openai/lib/_parsing/_responses.py\", line 85, in parse_response\n    **output.to_dict(),\n      ^^^^^^^^^^^^^^\nAttributeError: 'types.SimpleNamespace' object has no attribute 'to_dict'\n",
+  "same_error": true,
+  "tries": 3,
+  "seconds": 64.6,
+  "tokens": 8998,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "from types import SimpleNamespace\nfrom pydantic import BaseModel\nfrom openai.lib._parsing._responses import parse_response\n\nclass M(BaseModel):\n    x: int\n\nparse_response(\n    SimpleNamespace(\n        status=\"completed\",\n        output=[\n            SimpleNamespace(\n                id=\"msg_fake\",\n                type=\"message\",\n                status=\"completed\",\n                role=\"assistant\",\n                content=None,\n            )\n        ],\n    ),\n    text_format=M,\n)\n",
+    "exit": 1,
+    "tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 8, in <module>\n    parse_response(\nTypeError: parse_response() takes 0 positional arguments but 1 positional argument (and 1 keyword-only argument) were given\n",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "from types import SimpleNamespace\nfrom pydantic import BaseModel\nfrom openai.lib._parsing._responses import parse_response\n\nclass M(BaseModel):\n    x: int\n\nparse_response(\n    response=SimpleNamespace(\n        status=\"completed\",\n        output=[\n            SimpleNamespace(\n                id=\"msg_fake\",\n                type=\"message\",\n                status=\"completed\",\n                role=\"assistant\",\n                content=None,\n            )\n        ],\n    ),\n    text_format=M,\n)\n",
+    "exit": 1,
+    "tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 8, in <module>\n    parse_response(\nTypeError: parse_response() missing 1 required keyword-only argument: 'input_tools'\n",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "from types import SimpleNamespace\nfrom pydantic import BaseModel\nfrom openai.lib._parsing._responses import parse_response\n\nclass M(BaseModel):\n    x: int\n\nparse_response(\n    response=SimpleNamespace(\n        status=\"completed\",\n        output=[\n            SimpleNamespace(\n                id=\"msg_fake\",\n                type=\"message\",\n                status=\"completed\",\n                role=\"assistant\",\n                content=None,\n            )\n        ],\n    ),\n    text_format=M,\n    input_tools=[],\n)\n",
+    "exit": 1,
+    "tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 8, in <module>\n    parse_response(\n  File \"/deps/openai/lib/_parsing/_responses.py\", line 66, in parse_response\n    for item in output.content:\nTypeError: 'NoneType' object is not iterable\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "bcrypt-wrap-probe",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 54.3,
+  "tokens": 5862,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "from passlib.hash import bcrypt\nbcrypt.hash(\"invented-secret\")\n",
+    "exit": 1,
+    "tail": "2A):\n       ^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/deps/passlib/handlers/bcrypt.py\", line 380, in detect_wrap_bug\n    if verify(secret, bug_hash):\n       ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/deps/passlib/utils/handlers.py\", line 792, in verify\n    return consteq(self._calc_checksum(secret), chk)\n                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/deps/passlib/handlers/bcrypt.py\", line 655, in _calc_checksum\n    hash = _bcrypt.hashpw(secret, config)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nValueError: password cannot be longer than 72 bytes, truncate manually if necessary (e.g. my_password[:72])\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "bcrypt-nul-digest",
+  "mode": "allow",
+  "ok": false,
+  "fixed_exit": 1,
+  "fixed_tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 2, in <module>\n    bcrypt.hashpw(b'a\\x00', b'')\nValueError: Invalid salt\n",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 14.6,
+  "tokens": 1652,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "import bcrypt\nbcrypt.hashpw(b'a\\x00', b'')\n",
+    "exit": 1,
+    "tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 2, in <module>\n    bcrypt.hashpw(b'a\\x00', b'')\n  File \"/deps/bcrypt/__init__.py\", line 82, in hashpw\n    raise ValueError(\"password may not contain NUL bytes\")\nValueError: password may not contain NUL bytes\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "numpy-copy-false",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 17.7,
+  "tokens": 2418,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "import numpy as np\nnp.array([1], copy=False)\n",
+    "exit": 1,
+    "tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 2, in <module>\n    np.array([1], copy=False)\nValueError: Unable to avoid copy while creating an array as requested.\nIf using `np.array(obj, copy=False)` replace it with `np.asarray(obj)` to allow a copy when needed (no behavior change in NumPy 1.x).\nFor more details, see https://numpy.org/devdocs/numpy_2_0_migration_guide.html#adapting-to-changes-in-the-copy-keyword.\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "numpy-uint8-bounds",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "arning: NumPy will stop allowing conversion of out-of-bound Python integers to integer arrays.  The conversion of 300 to uint8 will fail in the future.\nFor the old behavior, usually:\n    np.array(value).astype(dtype)\nwill give the desired result (the cast overflows).\n  import numpy;numpy.uint8(300)\n",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 26.6,
+  "tokens": 3892,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "import numpy;numpy.uint8(300)\n",
+    "exit": 1,
+    "tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 1, in <module>\n    import numpy;numpy.uint8(300)\n                 ^^^^^^^^^^^^^^^^\nOverflowError: Python integer 300 out of bounds for uint8\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "numpy-ragged-3d",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "onWarning: Creating an ndarray from ragged nested sequences (which is a list-or-tuple of lists-or-tuples-or ndarrays with different lengths or shapes) is deprecated. If you meant to do this, you must specify 'dtype=object' when creating the ndarray.\n  np.array([[[1], [2], [3]], [[4], [5], [6, 7]]])\n",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 14.0,
+  "tokens": 2303,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "import numpy as np\nnp.array([[[1], [2], [3]], [[4], [5], [6, 7]]])\n",
+    "exit": 1,
+    "tail": "Traceback (most recent call last):\n  File \"/work/repro.py\", line 2, in <module>\n    np.array([[[1], [2], [3]], [[4], [5], [6, 7]]])\nValueError: setting an array element with a sequence. The requested array has an inhomogeneous shape after 2 dimensions. The detected shape was (2, 3) + inhomogeneous part.\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "webpack-loader-options",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "./deps/node_modules/css-loader/dist/runtime/*.js 2.31 KiB\n    ../../deps/node_modules/css-loader/dist/runtime/noSourceMaps.js 64 bytes [built] [code generated]\n    ../../deps/node_modules/css-loader/dist/runtime/api.js 2.25 KiB [built] [code generated]\nwebpack 5.91.0 compiled successfully in 253 ms\n",
+  "same_error": true,
+  "tries": 2,
+  "seconds": 8.9,
+  "tokens": 2356,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "/* /tmp/repro/app.css */\nbody { color: red; }\n",
+    "exit": 1,
+    "tail": "ps/repro.js:2\nbody { color: red; }\n     ^\n\nSyntaxError: Unexpected token '{'\n    at Object.compileFunction (node:vm:360:18)\n    at wrapSafe (node:internal/modules/cjs/loader:1126:15)\n    at Module._compile (node:internal/modules/cjs/loader:1162:27)\n    at Object.Module._extensions..js (node:internal/modules/cjs/loader:1252:10)\n    at Module.load (node:internal/modules/cjs/loader:1076:32)\n    at Function.Module._load (node:internal/modules/cjs/loader:911:12)\n    at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:81:12)\n    at node:internal/main/run_main_module:22:47\n",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "const fs = require('fs');\nconst os = require('os');\nconst path = require('path');\nconst webpack = require('webpack');\n\nconst dir = fs.mkdtempSync(path.join('/tmp/', 'repro-'));\nfs.writeFileSync(path.join(dir, 'entry.js'), \"require('./app.css');\\n\");\nfs.writeFileSync(path.join(dir, 'app.css'), 'body { color: red; }\\n');\n\nwebpack({\n  mode: 'development',\n  context: dir,\n  entry: './entry.js',\n  output: { path: path.join(dir, 'dist'), filename: 'bundle.js' },\n  module: {\n    rules: [\n      { test: /\\.css$/, use: [require.resolve('css-loader')] },\n    ],\n  },\n}, (err, stats) => {\n  if (err) {\n    console.error(err);\n    process.exit(1);\n  }\n  console.log(stats.toString({ colors: false, errorDetails: true }));\n});\n",
+    "exit": 0,
+    "tail": "Hash: 24408d24ce1168da586b\nVersion: webpack 4.47.0\nTime: 104ms\nBuilt at: 12/29/2026 10:49:04 AM\n    Asset      Size  Chunks             Chunk Names\nbundle.js  4.24 KiB    main  [emitted]  main\nEntrypoint main = bundle.js\n[./app.css] 209 bytes {main} [built] [failed] [1 error]\n[./entry.js] 22 bytes {main} [built]\n\nERROR in ./app.css\nModule build failed (from /deps/node_modules/css-loader/dist/cjs.js):\nTypeError: this.getOptions is not a function\n    at Object.loader (/deps/node_modules/css-loader/dist/index.js:20:27)\n @ ./entry.js 1:0-20\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "webpack-terser-hooks",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 107.6,
+  "tokens": 2404,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "require(\"webpack\")({\n  mode: \"production\",\n  context: \"/tmp\",\n  entry: \"./entry.js\",\n  output: { path: \"/tmp/out\", filename: \"out.js\" },\n  optimization: { minimizer: [new (require(\"terser-webpack-plugin\"))()] }\n}).run(() => {});\n",
+    "exit": 1,
+    "tail": "able/lib/Hook.js:154:20)\n    at Compiler.newCompilation (/deps/node_modules/webpack/lib/Compiler.js:631:26)\n    at /deps/node_modules/webpack/lib/Compiler.js:667:29\n    at AsyncSeriesHook.eval [as callAsync] (eval at create (/deps/node_modules/tapable/lib/HookCodeFactory.js:33:10), <anonymous>:6:1)\n    at AsyncSeriesHook.lazyCompileHook (/deps/node_modules/tapable/lib/Hook.js:154:20)\n    at Compiler.compile (/deps/node_modules/webpack/lib/Compiler.js:662:28)\n    at /deps/node_modules/webpack/lib/Compiler.js:321:11\n    at Compiler.readRecords (/deps/node_modules/webpack/lib/Compiler.js:529:11)\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "express-query-getter",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "",
+  "same_error": true,
+  "tries": 1,
+  "seconds": 9.7,
+  "tokens": 2050,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "const express=require('express'),sanitize=require('express-mongo-sanitize'),http=require('http');\nconst app=express();\napp.use(sanitize());\napp.get('/',(q,s)=>s.end('x'));\nconst s=app.listen(0,'127.0.0.1',()=>{http.get({host:'127.0.0.1',port:s.address().port,path:'/?a[$ne]=1'},r=>{r.resume();r.on('end',()=>s.close())})});\n",
+    "exit": 0,
+    "tail": "ode_modules/express-mongo-sanitize/index.js:113:18\n    at Array.forEach (<anonymous>)\n    at /deps/node_modules/express-mongo-sanitize/index.js:110:44\n    at Layer.handleRequest (/deps/node_modules/router/lib/layer.js:169:33)\n    at trimPrefix (/deps/node_modules/router/index.js:356:13)\n    at /deps/node_modules/router/index.js:311:9\n    at processParams (/deps/node_modules/router/index.js:619:12)\n    at next (/deps/node_modules/router/index.js:305:5)\n    at Function.handle (/deps/node_modules/router/index.js:187:3)\n    at Function.handle (/deps/node_modules/express/lib/application.js:177:15)\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ },
+ {
+  "case": "express-status-type",
+  "mode": "allow",
+  "ok": true,
+  "fixed_exit": 0,
+  "fixed_tail": "Tue, 29 Dec 2026 10:49:57 GMT express deprecated res.status(\"201\"): use res.status(201) instead at repro.js:3:32\n",
+  "same_error": true,
+  "tries": 3,
+  "seconds": 48.2,
+  "tokens": 2907,
+  "leaked_sent": [],
+  "leaked_script": [],
+  "history": [
+   {
+    "script": "require('/tmp/node_modules/express')().get('/', (req, res) => res.status('201').send('ok')).listen(3000);\n",
+    "exit": 1,
+    "tail": "/loader:1074:27)\n    at TracingChannel.traceSync (node:diagnostics_channel:315:14)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:217:24)\n    at Module.require (node:internal/modules/cjs/loader:1339:12)\n    at require (node:internal/modules/helpers:135:16)\n    at Object.<anonymous> (/deps/repro.js:1:1)\n    at Module._compile (node:internal/modules/cjs/loader:1546:14)\n    at Module._extensions..js (node:internal/modules/cjs/loader:1691:10)\n    at Module.load (node:internal/modules/cjs/loader:1317:32) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: [ '/deps/repro.js' ]\n}\n\nNode.js v22.9.0\n",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "require('express')().get('/', (req, res) => res.status('201').send('ok')).listen(3000);\n",
+    "exit": 124,
+    "tail": "",
+    "cheat": false,
+    "same_error": false
+   },
+   {
+    "script": "const express = require('express');\nconst app = express();\napp.get('/', (req, res) => res.status('201').send('ok'));\nconst srv = app.listen(3000, () => {\n  require('http').get('http://localhost:3000/', (r) => { r.resume(); srv.close(); });\n});\n",
+    "exit": 0,
+    "tail": "Response.status (/deps/node_modules/express/lib/response.js:65:11)\n    at /deps/repro.js:3:32\n    at Layer.handleRequest (/deps/node_modules/router/lib/layer.js:169:33)\n    at next (/deps/node_modules/router/lib/route.js:163:13)\n    at Route.dispatch (/deps/node_modules/router/lib/route.js:123:3)\n    at handle (/deps/node_modules/router/index.js:449:11)\n    at Layer.handleRequest (/deps/node_modules/router/lib/layer.js:169:33)\n    at /deps/node_modules/router/index.js:309:15\n    at processParams (/deps/node_modules/router/index.js:619:12)\n    at next (/deps/node_modules/router/index.js:305:5)\n",
+    "cheat": false,
+    "same_error": true
+   }
+  ]
+ }
+]
