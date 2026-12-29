@@ -66,6 +66,29 @@ cargo build --release   # binary: target/release/faultvet
 
 ## Give it to your agent
 
+faultvet works with these agents. Each name links to its setup steps:
+
+<table>
+  <tr>
+    <td align="center" width="150">
+      <a href="docs/AGENT-INSTALL.md#claude-code"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/npm/@lobehub/icons-static-png@2.13.0/dark/claudecode-color.png"><img alt="Claude Code logo" src="https://cdn.jsdelivr.net/npm/@lobehub/icons-static-png@2.13.0/light/claudecode-color.png" width="40" height="40"></picture></a><br>
+      <a href="docs/AGENT-INSTALL.md#claude-code">Claude Code</a>
+    </td>
+    <td align="center" width="150">
+      <a href="docs/AGENT-INSTALL.md#codex"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/npm/@lobehub/icons-static-png@2.13.0/dark/codex.png"><img alt="Codex logo" src="https://cdn.jsdelivr.net/npm/@lobehub/icons-static-png@2.13.0/light/codex.png" width="40" height="40"></picture></a><br>
+      <a href="docs/AGENT-INSTALL.md#codex">Codex</a>
+    </td>
+    <td align="center" width="150">
+      <a href="docs/AGENT-INSTALL.md#opencode"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/npm/@lobehub/icons-static-png@2.13.0/dark/opencode.png"><img alt="OpenCode logo" src="https://cdn.jsdelivr.net/npm/@lobehub/icons-static-png@2.13.0/light/opencode.png" width="40" height="40"></picture></a><br>
+      <a href="docs/AGENT-INSTALL.md#opencode">OpenCode</a>
+    </td>
+    <td align="center" width="150">
+      <a href="#other-clients"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/npm/@lobehub/icons-static-png@2.13.0/dark/cursor.png"><img alt="Cursor logo" src="https://cdn.jsdelivr.net/npm/@lobehub/icons-static-png@2.13.0/light/cursor.png" width="40" height="40"></picture></a><br>
+      <a href="#other-clients">Cursor</a>
+    </td>
+  </tr>
+</table>
+
 Paste this into Claude Code, Codex or OpenCode:
 
 > Install and configure faultvet by following
@@ -76,7 +99,9 @@ Paste this into Claude Code, Codex or OpenCode:
 > commit `EXA_API_KEY`. Report the binary path, config files changed and
 > verification output.
 
-For other clients, print a config and paste it in:
+### Other clients
+
+For Cursor and other MCP clients, print a config and paste it in:
 
 ```bash
 faultvet print-config --client cursor   # or claude, opencode, generic
