@@ -1,40 +1,24 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-  <img alt="faultvet: your stack trace is evidence. It scrubs local paths and tokens on your machine, distills the error signature, and shows the exact GitHub and ecosystem queries before a live search." src="docs/assets/banner-light.svg">
-</picture>
+<img alt="A Node.js crash log with the local path and the token cut out. faultvet looks up the error, not the log, and strips paths and secrets first." src="docs/assets/banner.svg" width="100%">
 
 # faultvet
 
-**Before your stack trace goes into a search box, see exactly what survives scrubbing.**
+faultvet takes a crash or build error from JS/TS or Python, removes local paths
+and common secrets on your machine, and finds the GitHub issues, releases and
+docs that mention the same error. Use it in the terminal or give it to your
+coding agent as one MCP tool.
 
-faultvet is a local-first crash and build-error debugger for JS/TS and Python, in
-the terminal or as one MCP tool. It strips ANSI escapes, scrubs local paths and
-common secrets, distills the failure into a searchable signature, then looks up
-upstream issues, releases and ecosystem changes through Exa. The dry run shows
-every outbound query before anything is sent — no API key, no network calls.
+[Install](#install) · [Set up an agent](#give-it-to-your-agent) · [What leaves your machine](#privacy-boundary) · [Full manual](docs/README-full.md)
 
-`Rust 1.88+` · `MIT` · `JS/TS + Python` · `CLI + stdio MCP`
+## See what would be sent
 
-## Look before it leaves
-
-Prebuilt archives for Linux (x64/arm64, glibc and musl), macOS (x64/arm64) and
-Windows x64 live on the [Releases page](https://github.com/Ramasanjaya22/faultvet/releases),
-with `SHA256SUMS`. The same release workflow builds the `faultvet` npm launcher
-and its platform packages (`npm/faultvet`); npm publishing runs when the
-repository's `NPM_TOKEN` secret is configured.
-
-Or build from source (Rust 1.88 or newer, plus a C compiler for `rustls`/`ring`):
+This is the crash from the picture. `--dry-run` needs no API key and makes no
+network calls:
 
 ```bash
-git clone https://github.com/Ramasanjaya22/faultvet.git
-cd faultvet
-cargo build --release
-```
-
-Now feed it a real Node failure and watch the local pass:
-
-```bash
-./target/release/faultvet diagnose --dry-run < tests/fixtures/node_missing.txt
+faultvet diagnose --dry-run <<'LOG'
+Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'zod' imported from /home/jdoe/work/acme-shop/src/missing.mjs
+Authorization: Bearer not-a-real-token-8f3kQ2
+LOG
 ```
 
 ```markdown
@@ -42,6 +26,7 @@ Now feed it a real Node failure and watch the local pass:
 
 **1. Redacted**
 - 1 local path
+- 1 secret
 
 **2. Signature**
 - language: JS/TS
@@ -59,12 +44,28 @@ A live run sends exactly these to api.exa.ai.
 _Privacy Audit: 0 network calls_
 ```
 
-The fixture points at `/home/jdoe/work/acme-shop/src/missing.mjs`; its local path
-was removed before the signature or queries existed.
+Without `--dry-run`, those queries go to [Exa](https://exa.ai) and you get back
+linked pages with dates, status and short quotes. That needs `EXA_API_KEY`, and
+Exa bills live requests.
 
-## Install with an AI agent
+## Install
 
-Paste this prompt into Claude Code, Codex or OpenCode:
+Download a build for Linux, macOS or Windows from
+[Releases](https://github.com/Ramasanjaya22/faultvet/releases) and check it
+against `SHA256SUMS`. The [install guide](docs/AGENT-INSTALL.md#1-install-the-binary)
+has a script that does both. The npm package is not published yet.
+
+To build it yourself you need Rust 1.88+ and a C compiler:
+
+```bash
+git clone https://github.com/Ramasanjaya22/faultvet.git
+cd faultvet
+cargo build --release   # binary: target/release/faultvet
+```
+
+## Give it to your agent
+
+Paste this into Claude Code, Codex or OpenCode:
 
 > Install and configure faultvet by following
 > https://github.com/Ramasanjaya22/faultvet/blob/main/docs/AGENT-INSTALL.md.
@@ -74,50 +75,35 @@ Paste this prompt into Claude Code, Codex or OpenCode:
 > commit `EXA_API_KEY`. Report the binary path, config files changed and
 > verification output.
 
-The [agent install guide](docs/AGENT-INSTALL.md) has the full per-platform
-download block, exact config paths and verification steps. Once `faultvet` is
-installed (`~/.local/bin/faultvet` in these examples), the MCP registration
-commands are:
-
-**Claude Code** — writes `.mcp.json` in the current project (`--scope user` for
-all projects):
+For other clients, print a config and paste it in:
 
 ```bash
-claude mcp add faultvet --scope project \
-  -e 'EXA_API_KEY=${EXA_API_KEY:-}' -- "$HOME/.local/bin/faultvet" mcp
+faultvet print-config --client cursor   # or claude, opencode, generic
 ```
 
-**Codex** — writes `~/.codex/config.toml`; make sure its
-`[mcp_servers.faultvet]` table includes `env_vars = ["EXA_API_KEY"]` so live
-searches read the key from your environment:
+The server has one tool, `diagnose_error`. Agents rarely call it without a rule
+telling them when, so install the bundled skill too: `faultvet print-skill`
+prints it. `faultvet doctor` checks the key, the skill and the local pipeline
+without using the network. Exact commands and file paths for each agent are in
+the [install guide](docs/AGENT-INSTALL.md#3-configure-the-mcp-server).
+
+## Keep the log on disk
+
+Piping `stderr` into a model already sends it through the model. `faultvet run`
+executes the command directly, forwards both streams, and keeps a bounded local
+stderr tail (256 KB) when the child fails:
 
 ```bash
-codex mcp add faultvet -- "$HOME/.local/bin/faultvet" mcp
+faultvet run -- python3 -c 'raise RuntimeError("demo")'
+faultvet diagnose --stderr-file .faultvet-last.log --dry-run
 ```
 
-**OpenCode** — writes the global config (`~/.config/opencode/opencode.json`):
+The saved log gets mode `0600`, is never overwritten and is created only on a
+nonzero exit. Stdout is the fallback when stderr is empty, the child's exit
+status is preserved, and Ctrl-C/`SIGTERM` still save the log. Pass the printed
+`stderr_file` to `diagnose_error` with your `cwd` so relative paths resolve.
 
-```bash
-if [ -n "${EXA_API_KEY:-}" ]; then
-  opencode mcp add faultvet --global --env 'EXA_API_KEY={env:EXA_API_KEY}' -- "$HOME/.local/bin/faultvet" mcp
-else
-  opencode mcp add faultvet --global -- "$HOME/.local/bin/faultvet" mcp
-fi
-```
-
-Install the trigger skill for all three; Claude Code reads `.claude/skills`,
-Codex and OpenCode read `.agents/skills`:
-
-```bash
-mkdir -p .claude/skills/faultvet .agents/skills/faultvet
-"$HOME/.local/bin/faultvet" print-skill > .claude/skills/faultvet/SKILL.md
-cp .claude/skills/faultvet/SKILL.md .agents/skills/faultvet/SKILL.md
-```
-
-Then reload the agent and call `diagnose_error` with `dry_run: true`. Check the
-binary and skill with `faultvet doctor`.
-
-## How a failure moves through it
+## What happens to a log
 
 1. **Scrub.** ANSI escapes and terminal noise go first. Local paths, IP addresses,
    issued keys, credential-named fields and unlabelled random strings are removed
@@ -134,65 +120,27 @@ binary and skill with `faultvet doctor`.
    automatic edit to your code. If some searches fail, the report says
    `Search incomplete` instead of guessing.
 
-## Use it from an agent
+## Privacy boundary
 
-`faultvet mcp` serves one stdio MCP tool, `diagnose_error`, designed to keep the
-schema small in an agent's context. Print a ready config for your client:
+**What leaves:** a live request sends only the error code, headline, up to two
+package names and — in deep mode's change lane — an installed version number to
+`https://api.exa.ai/search`. The log itself and `cwd` are never sent. URLs are
+dropped from queries. Run `--dry-run` to read the exact outbound text.
 
-```bash
-./target/release/faultvet print-config --client cursor   # or claude, opencode, generic
-```
+**What gets scrubbed:** about 240 issued-key prefixes, credential-named values
+read word by word (including config indexing, setter calls and escaped strings),
+and unlabelled random strings of 20+ characters unless at least half reads as
+words. The part of a path after `node_modules/` or `site-packages/`, and a
+platform build file name tied to a failed dependency, are kept because searches
+need them.
 
-The generic form looks like this:
+**What still gets through:** scrubbing is pattern matching, not a guarantee. Names
+that read like ordinary words, identifiers, private package names without `cwd`,
+some personal data and secrets with no recognisable shape or label can survive.
+Read the dry run before sending a log you care about. See
+[What still gets through](docs/README-full.md#what-still-gets-through).
 
-```json
-{
-  "mcpServers": {
-    "faultvet": {
-      "command": "/absolute/path/to/faultvet",
-      "args": ["mcp"],
-      "env": { "EXA_API_KEY": "<your-exa-api-key>" }
-    }
-  }
-}
-```
-
-`diagnose_error` takes exactly one of `stderr` or `stderr_file` (prefer the file
-for long or sensitive logs), plus optional `cwd`, `lang_hint`, `max_tokens`,
-`deep` and `dry_run`. A live upstream search needs `EXA_API_KEY`; local-only
-diagnoses work without it. Exa bills live requests.
-
-Agents rarely call a diagnostic tool on their own without a trigger rule. Export
-the bundled skill so the tool gets used:
-
-```bash
-mkdir -p .agents/skills/faultvet .claude/skills/faultvet
-./target/release/faultvet print-skill > .agents/skills/faultvet/SKILL.md
-cp .agents/skills/faultvet/SKILL.md .claude/skills/faultvet/SKILL.md
-```
-
-Claude Code reads `.claude/skills`, while Codex and OpenCode read `.agents/skills`.
-`faultvet doctor` reports
-whether the key is set (never its value), local pipeline timing and whether the
-skill is installed; it reads only and makes no network calls.
-
-## Keep the log on disk
-
-Piping `stderr` into a model already sends it through the model. `faultvet run`
-executes the command directly, forwards both streams, and keeps a bounded local
-stderr tail (256 KB) when the child fails:
-
-```bash
-./target/release/faultvet run -- python3 -c 'raise RuntimeError("demo")'
-./target/release/faultvet diagnose --stderr-file .faultvet-last.log --dry-run
-```
-
-The saved log gets mode `0600`, is never overwritten and is created only on a
-nonzero exit. Stdout is the fallback when stderr is empty, the child's exit
-status is preserved, and Ctrl-C/`SIGTERM` still save the log. Pass the printed
-`stderr_file` to `diagnose_error` with your `cwd` so relative paths resolve.
-
-## Measured on real labels
+## How well the scrubber works
 
 The scrubber was tuned on human-labelled Samsung CredData, split by repository.
 Dev was used to choose rules; the held-out test was scored once after the rules
@@ -218,6 +166,14 @@ gave it an error log and asked for a small script that raises the same error. A
 script passes only if it fails the same way in the broken version **and** runs
 cleanly in a healthy one.
 
+<img alt="Claude Haiku 5.5 on 23 crashes. Full log: 19 rebuilt, fake secrets sent in 23. Scrubbed log: 20 rebuilt, sent in 1. Error lines only: 20 rebuilt, sent in 0." src="docs/assets/repro.svg" width="100%">
+
+Claude Haiku 5.5. We planted fake secrets in every log and counted the logs that
+sent one to the model. Shorter is better on the right.
+
+<details>
+<summary>All three models</summary>
+
 | Model | What the model sees | Reproduced | Cases sending a planted private string |
 |---|---|---:|---:|
 | Claude Haiku 5.5 | Full raw log | 19/23 | 23/23 |
@@ -225,6 +181,8 @@ cleanly in a healthy one.
 | Claude Haiku 5.5 | **Error and library lines only** | **20/23** | **0/23** |
 | GLM 5.3 Flash | **Error and library lines only** | **20/23** | **0/23** |
 | SWE-2 Flash | **Error and library lines only** | **19/23** | **0/23** |
+
+</details>
 
 The shortest input leaked nothing we planted and did about as well as the raw log.
 The 23 cases cover openai, bcrypt, numpy, webpack, express and others; 11 need
@@ -235,38 +193,12 @@ nothing, and models may already know the famous errors. One GLM failure was a
 timeout. It is **not a faultvet command yet**.
 [Every case, script and known limit](bench/repro/BENCHMARK.md).
 
-## Privacy boundary
+## More
 
-**What leaves:** a live request sends only the error code, headline, up to two
-package names and — in deep mode's change lane — an installed version number to
-`https://api.exa.ai/search`. The log itself and `cwd` are never sent. URLs are
-dropped from queries. Run `--dry-run` to read the exact outbound text.
+- [Full manual](docs/README-full.md): architecture, MCP tool contract, limits
+- [Install guide for agents](docs/AGENT-INSTALL.md)
+- [Benchmarks](docs/BENCHMARK.md), including the targets v0.1 does not meet
+- [Bundled agent skill](skills/faultvet/SKILL.md)
 
-**What gets scrubbed:** about 240 issued-key prefixes, credential-named values
-read word by word (including config indexing, setter calls and escaped strings),
-and unlabelled random strings of 20+ characters unless at least half reads as
-words. The part of a path after `node_modules/` or `site-packages/`, and a
-platform build file name tied to a failed dependency, are kept because searches
-need them.
-
-**What still gets through:** scrubbing is pattern matching, not a guarantee. Names
-that read like ordinary words, identifiers, private package names without `cwd`,
-some personal data and secrets with no recognisable shape or label can survive.
-Read the dry run before sending a log you care about. See
-[What still gets through](docs/README-full.md#what-still-gets-through).
-
-## Manual and checks
-
-- [Install guide for AI agents](docs/AGENT-INSTALL.md) — step-by-step setup for
-  Claude Code, Codex and OpenCode, including copy-paste commands, MCP config,
-  skill paths and verification.
-- [Full manual](docs/README-full.md) — architecture, MCP tool contract, privacy
-  boundary, limitations and benchmark details.
-- [Bundled agent skill](skills/faultvet/SKILL.md) — the trigger rules `print-skill`
-  exports.
-- [Benchmarks and measurement](docs/BENCHMARK.md) — how results are checked and
-  which targets remain unmet.
-- [License](LICENSE) — MIT.
-
-For development, `cargo test` runs offline; `cargo clippy --all-targets -- -D warnings`
-is the lint gate. v0.1 is built from source and supports JS/TS and Python.
+`cargo test` runs offline. `cargo clippy --all-targets -- -D warnings` is the lint
+gate. [MIT](LICENSE) licensed.
