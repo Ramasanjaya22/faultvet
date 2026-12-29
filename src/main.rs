@@ -1,12 +1,13 @@
 use std::io::{self, IsTerminal, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::Parser;
 
-use faultvet::cli::{Cli, Client, Command, DiagnoseArgs};
+use faultvet::cli::{Cli, Client, Command, DiagnoseArgs, ReproArgs};
 use faultvet::pipeline::{self, Request};
-use faultvet::{capture, client_config, doctor, mcp, paint};
+use faultvet::{capture, client_config, doctor, mcp, paint, repro};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -24,6 +25,7 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Command::Diagnose(args)) => diagnose(args),
+        Some(Command::Repro(args)) => reproduce(args),
         Some(Command::PrintSkill) => print_exact(SKILL),
         Some(Command::PrintConfig { client }) => print_config(client),
         Some(Command::Doctor { cwd }) => {
@@ -76,16 +78,65 @@ fn print_config(client: Client) -> Result<()> {
     emit(&serde_json::to_string_pretty(&config).context("encoding the config")?)
 }
 
-fn diagnose(args: DiagnoseArgs) -> Result<()> {
-    if args.stderr_file.is_none() && io::stdin().is_terminal() {
+fn read_log(file: Option<&Path>) -> Result<String> {
+    if file.is_none() && io::stdin().is_terminal() {
         let _ = writeln!(io::stderr(), "faultvet: paste stderr, then press Ctrl-D");
     }
-    let stderr = match &args.stderr_file {
-        Some(path) => capture::capture_file_tail(path)
-            .with_context(|| format!("reading {}", path.display()))?,
+    match file {
+        Some(path) => {
+            capture::capture_file_tail(path).with_context(|| format!("reading {}", path.display()))
+        }
         None => capture::read_tail(io::stdin().lock(), capture::MAX_INPUT_BYTES)
-            .context("reading stdin")?,
+            .context("reading stdin"),
+    }
+}
+
+fn reproduce(args: ReproArgs) -> Result<()> {
+    let mut plan = repro::plan(&repro::Options {
+        stderr: read_log(args.stderr_file.as_deref())?,
+        cwd: args.cwd,
+        lang: args.lang.into(),
+        image: args.image,
+        packages: args.packages,
+        fixed: args.fixed,
+    })?;
+    if args.dry_run {
+        return show(&repro::dry_run_text(&plan, &args.model));
+    }
+    let out = args
+        .out
+        .unwrap_or_else(|| format!("faultvet-repro.{}", plan.runtime.extension()).into());
+    if out.exists() {
+        anyhow::bail!("{} already exists; pass --out", out.display());
+    }
+    let model = repro::ChatModel::from_env(&args.model)?;
+    let found = runtime()?.block_on(async {
+        let _ = writeln!(io::stderr(), "faultvet: preparing {}", plan.image);
+        let lab = repro::Docker::prepare(&plan).await?;
+        plan.frame = plan.frame.take().filter(|frame| lab.has(frame));
+        let _ = writeln!(
+            io::stderr(),
+            "faultvet: asking {} at {}",
+            args.model,
+            model.host()
+        );
+        repro::search(&plan, &model, &lab).await
+    })?;
+    let Some(found) = found else {
+        show(&repro::not_found_text(&plan))?;
+        std::process::exit(1);
     };
+    faultvet::run::save(&out, found.script.as_bytes())
+        .with_context(|| format!("saving {}", out.display()))?;
+    show(&repro::found_text(&plan, &found, &out))?;
+    if found.fixed == repro::Fixed::StillFails {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn diagnose(args: DiagnoseArgs) -> Result<()> {
+    let stderr = read_log(args.stderr_file.as_deref())?;
     let request = Request {
         stderr,
         cwd: args.cwd,

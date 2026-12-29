@@ -267,6 +267,35 @@ always|never` overrides that.
 `diagnose` options: `--stderr-file <path>` or stdin, `--dry-run`, `--lang auto|ts|python`,
 `--cwd <path>`, `--deep`, `--max-tokens <n>` (default 1200, at least 200), `--json`.
 
+### `faultvet repro` (experimental)
+
+Turns a private crash log into a small script that raises the same error with
+invented data, so it can go into a public issue.
+
+```bash
+faultvet repro --stderr-file .faultvet-last.log --with numpy==2.0.0 --dry-run
+faultvet repro --stderr-file .faultvet-last.log --with numpy==2.0.0 --fixed numpy==1.26.4
+```
+
+1. The log is scrubbed, then cut down to error lines, library frames and the
+   runtime version. Application code and program output are dropped. `--dry-run`
+   prints the exact prompt and sends nothing.
+2. A model writes a script. The default is Nemotron 3.5 Super VL on Nebius Token
+   Factory with `NEBIUS_API_KEY`. `FAULTVET_MODEL_URL` (and `FAULTVET_MODEL_KEY`)
+   point to any other OpenAI-compatible endpoint; the Nebius key is never sent there.
+3. The script runs in a Docker container with no network and exact package versions.
+   Packages are downloaded outside it without running their install scripts.
+4. faultvet, not the model, compares the error type, message and library file with
+   the log. It asks again up to five times, then gives up and saves nothing.
+5. With `--fixed`, the script must also run clean on the version that works.
+
+It needs Docker, plus `uv` for Python or `npm` for Node. If the log names the
+package, `--cwd <project>` finds its version and `--with` is not needed.
+
+**Limits:** values inside the error message itself, such as a number or a name the
+scrubber does not know, are sent. Packages that need an install script or have no
+Linux wheel do not work. Read the script before sharing it.
+
 ## MCP tool contract
 
 faultvet exposes one tool, to keep the schema in the agent's context small.
