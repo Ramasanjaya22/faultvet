@@ -156,6 +156,15 @@ pub struct ShrinkArgs {
     /// NEBIUS_API_KEY); off by default
     #[arg(long)]
     pub model: Option<String>,
+    /// A private value that must not be in the result; it fails the run if
+    /// the error needs it. Repeat for more. It lands in your shell history,
+    /// so prefer --secrets-file
+    #[arg(long = "secret", value_name = "VALUE")]
+    pub secrets: Vec<String>,
+    /// A file of private values, one per line, that must not be in the
+    /// result (blank lines and lines starting with # are skipped)
+    #[arg(long = "secrets-file", value_name = "PATH")]
+    pub secrets_file: Option<PathBuf>,
     /// Only check that the regression holds for the file; change nothing
     #[arg(long)]
     pub check: bool,

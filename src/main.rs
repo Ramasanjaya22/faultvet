@@ -151,6 +151,17 @@ fn shrink(args: ShrinkArgs) -> Result<()> {
     if source.len() > capture::MAX_INPUT_BYTES {
         anyhow::bail!("{} is larger than 256 KB", args.file.display());
     }
+    let secrets_text = args
+        .secrets_file
+        .as_ref()
+        .map(|path| {
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+        })
+        .transpose()?;
+    let secrets = shrink::named_secrets(
+        &args.secrets,
+        args.secrets_file.as_deref().zip(secrets_text.as_deref()),
+    )?;
     let out = args
         .out
         .clone()
@@ -260,11 +271,14 @@ fn shrink(args: ShrinkArgs) -> Result<()> {
     let mut result = shrink::tidy(&scrubbed);
     let mut verdict = runtime.block_on(shrink::check(&plan, lab.as_ref(), &result))?;
     let clean = verdict == Verdict::Holds;
+    // Whether the sandbox saw `result` hold, which the literal pass needs.
+    let mut verified = clean;
     if !clean {
         // Without the scrub, so the work is not lost; the report says so.
         result = shrink::tidy(&reduced.text);
         verdict = runtime.block_on(shrink::check(&plan, lab.as_ref(), &result))?;
-        if verdict != Verdict::Holds {
+        verified = verdict == Verdict::Holds;
+        if !verified {
             // The reducer only ever keeps a file the oracle accepted.
             result.clone_from(&reduced.text);
             verdict = Verdict::Holds;
@@ -290,7 +304,30 @@ fn shrink(args: ShrinkArgs) -> Result<()> {
         }
     }
 
-    // 5. Save and report.
+    // 5. Mask each literal the error does not need, then the named secrets;
+    //    every swap runs in the sandbox.
+    let masks = if verified {
+        say("masking the literals the error does not need");
+        let masks = runtime.block_on(shrink::mask(&mut plan, lab.as_ref(), &result))?;
+        result.clone_from(&masks.text);
+        Some(masks)
+    } else {
+        None
+    };
+    let named = if secrets.is_empty() {
+        None
+    } else {
+        let (text, named) = runtime.block_on(shrink::mask_secrets(
+            &mut plan,
+            lab.as_ref(),
+            &result,
+            &secrets,
+        ))?;
+        result = text;
+        Some(named)
+    };
+
+    // 6. Save and report.
     faultvet::run::save(&out, result.as_bytes())
         .with_context(|| format!("saving {}", out.display()))?;
     let report = shrink::Report {
@@ -303,9 +340,15 @@ fn shrink(args: ShrinkArgs) -> Result<()> {
         tightened,
         model: model.is_some() && clean,
         verdict,
+        masks,
+        named,
     };
-    show(&shrink::report_text(&plan, &out, &report))?;
-    if !clean || report.leaks > 0 {
+    show(&shrink::redact(
+        &shrink::report_text(&plan, &out, &report),
+        &secrets,
+    ))?;
+    let needs_secret = report.named.as_ref().is_some_and(|n| !n.needed.is_empty());
+    if !clean || report.leaks > 0 || needs_secret {
         std::process::exit(1);
     }
     Ok(())
