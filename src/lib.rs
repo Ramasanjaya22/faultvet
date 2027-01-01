@@ -18,3 +18,4 @@ pub mod repro;
 pub mod run;
 pub mod scrub;
 pub mod search;
+pub mod shrink;

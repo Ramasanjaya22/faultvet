@@ -197,7 +197,7 @@ pub fn faked(plan: &Plan, script: &str) -> Option<&'static str> {
 
 /// `name==1.2` or `name@1.2`, nothing an installer could read as an option, a
 /// path or a URL.
-fn package_name(runtime: Runtime, spec: &str) -> Result<&str> {
+pub fn package_name(runtime: Runtime, spec: &str) -> Result<&str> {
     static PYTHON: LazyLock<Regex> =
         LazyLock::new(|| re(r"^([A-Za-z0-9][\w.-]*)==[A-Za-z0-9][\w.+!-]*$"));
     static NODE: LazyLock<Regex> =
@@ -213,7 +213,7 @@ fn package_name(runtime: Runtime, spec: &str) -> Result<&str> {
         .ok_or_else(|| anyhow!("expected an exact version such as {example}, got {spec:?}"))
 }
 
-fn with_fixed(runtime: Runtime, packages: &[String], fixed: &[String]) -> Result<Vec<String>> {
+pub fn with_fixed(runtime: Runtime, packages: &[String], fixed: &[String]) -> Result<Vec<String>> {
     let mut out = packages.to_vec();
     for spec in fixed {
         let name = package_name(runtime, spec)?;
@@ -305,7 +305,7 @@ pub fn plan(options: &Options) -> Result<Plan> {
 }
 
 /// Only the official images: the name ends up on a command line and is pulled.
-fn checked_image(runtime: Runtime, image: &str) -> Result<String> {
+pub fn checked_image(runtime: Runtime, image: &str) -> Result<String> {
     static PYTHON: LazyLock<Regex> = LazyLock::new(|| re(r"^python:3\.\d+[\w.-]*$"));
     static NODE: LazyLock<Regex> = LazyLock::new(|| re(r"^node:\d+[\w.-]*$"));
     let (pattern, example) = match runtime {
@@ -453,15 +453,29 @@ pub struct Docker {
 
 impl Docker {
     pub async fn prepare(plan: &Plan) -> Result<Self> {
-        let known = finish(
-            command("docker", &["image", "inspect", &plan.image]),
-            RUN_TIMEOUT,
+        Self::start(
+            plan.runtime,
+            &plan.image,
+            &plan.packages,
+            plan.fixed.as_deref(),
         )
         .await
-        .context("running docker, which `faultvet repro` needs")?;
+    }
+
+    /// The same without a plan, for `shrink`, which learns the error by
+    /// running the file. `image` must have passed [`checked_image`].
+    pub async fn start(
+        runtime: Runtime,
+        image: &str,
+        packages: &[String],
+        fixed: Option<&[String]>,
+    ) -> Result<Self> {
+        let known = finish(command("docker", &["image", "inspect", image]), RUN_TIMEOUT)
+            .await
+            .context("running docker, which `faultvet repro` and `faultvet shrink` need")?;
         if known.code != 0 {
             must(
-                command("docker", &["pull", "-q", &plan.image]),
+                command("docker", &["pull", "-q", image]),
                 "pulling the image",
             )
             .await?;
@@ -475,11 +489,11 @@ impl Docker {
         std::fs::create_dir(&root).context("creating a temporary directory")?;
         let lab = Self {
             root,
-            runtime: plan.runtime,
-            image: plan.image.clone(),
+            runtime,
+            image: image.to_string(),
         };
-        lab.install("broken", &plan.packages).await?;
-        if let Some(fixed) = &plan.fixed {
+        lab.install("broken", packages).await?;
+        if let Some(fixed) = fixed {
             lab.install("fixed", fixed).await?;
         }
         Ok(lab)

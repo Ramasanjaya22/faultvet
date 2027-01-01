@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::Parser;
 
-use faultvet::cli::{Cli, Client, Command, DiagnoseArgs, ReproArgs};
+use faultvet::cli::{Cli, Client, Command, DiagnoseArgs, ReproArgs, ShrinkArgs};
 use faultvet::pipeline::{self, Request};
 use faultvet::{capture, client_config, doctor, mcp, paint, repro};
 
@@ -26,6 +26,7 @@ fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Command::Diagnose(args)) => diagnose(args),
         Some(Command::Repro(args)) => reproduce(args),
+        Some(Command::Shrink(args)) => shrink(args),
         Some(Command::PrintSkill) => print_exact(SKILL),
         Some(Command::PrintConfig { client }) => print_config(client),
         Some(Command::Doctor { cwd }) => {
@@ -130,6 +131,79 @@ fn reproduce(args: ReproArgs) -> Result<()> {
         .with_context(|| format!("saving {}", out.display()))?;
     show(&repro::found_text(&plan, &found, &out))?;
     if found.fixed == repro::Fixed::StillFails {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn shrink(args: ShrinkArgs) -> Result<()> {
+    use faultvet::repro::{Docker, Runtime};
+    use faultvet::shrink::{self, Verdict};
+
+    let python = matches!(args.lang, faultvet::cli::Lang::Python)
+        || args.file.extension().is_some_and(|e| e == "py");
+    if !python {
+        anyhow::bail!("shrink reduces Python files for now; pass a .py file or --lang python");
+    }
+    let source = std::fs::read_to_string(&args.file)
+        .with_context(|| format!("reading {}", args.file.display()))?;
+    if source.len() > capture::MAX_INPUT_BYTES {
+        anyhow::bail!("{} is larger than 256 KB", args.file.display());
+    }
+    let say = |text: &str| {
+        let _ = writeln!(io::stderr(), "faultvet: {text}");
+    };
+    let runtime = runtime()?;
+
+    // 1. The packages, the image and the error, then the sandbox.
+    let options = |stderr: String, image: Option<String>| repro::Options {
+        stderr,
+        cwd: args.cwd.clone(),
+        lang: faultvet::distill::LangHint::Python,
+        image,
+        packages: args.packages.clone(),
+        fixed: args.fixed.clone(),
+    };
+    let (mut plan, lab) = runtime.block_on(async {
+        if let Some(path) = &args.stderr_file {
+            let plan = repro::plan(&options(read_log(Some(path))?, args.image.clone()))?;
+            say(&format!("preparing {}", plan.image));
+            let lab = Docker::prepare(&plan).await?;
+            return anyhow::Ok((plan, lab));
+        }
+        if args.packages.is_empty() {
+            anyhow::bail!(
+                "name the failing packages with --with, such as --with pandas==2.2.0,\n\
+                 or pass the error log with --stderr-file"
+            );
+        }
+        let image = match &args.image {
+            Some(image) => repro::checked_image(Runtime::Python, image)?,
+            None => "python:3.12-slim".to_string(),
+        };
+        for spec in &args.packages {
+            repro::package_name(Runtime::Python, spec)?;
+        }
+        let fixed = (!args.fixed.is_empty())
+            .then(|| repro::with_fixed(Runtime::Python, &args.packages, &args.fixed))
+            .transpose()?;
+        say(&format!("preparing {image}"));
+        let lab = Docker::start(Runtime::Python, &image, &args.packages, fixed.as_deref()).await?;
+        let first = repro::Lab::run(&lab, false, &source).await?;
+        if first.code == 0 {
+            anyhow::bail!(
+                "{} runs without an error with {}",
+                args.file.display(),
+                args.packages.join(" ")
+            );
+        }
+        Ok((repro::plan(&options(first.output, Some(image)))?, lab))
+    })?;
+    plan.frame = plan.frame.take().filter(|frame| lab.has(frame));
+    let first = runtime.block_on(shrink::check(&plan, &lab, &source))?;
+    // Shrinking comes next; for now this only checks, as with --check.
+    show(&shrink::check_text(&plan, &args.file, first))?;
+    if first != Verdict::Holds {
         std::process::exit(1);
     }
     Ok(())

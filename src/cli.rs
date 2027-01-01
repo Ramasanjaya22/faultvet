@@ -26,6 +26,8 @@ pub enum Command {
     Diagnose(DiagnoseArgs),
     /// Experimental: write a script that raises the same error with invented data
     Repro(ReproArgs),
+    /// Experimental: check that a crashing Python file fails only with the broken version
+    Shrink(ShrinkArgs),
     /// Print the bundled Agent Skill to stdout
     PrintSkill,
     /// Print an MCP config snippet for this executable to stdout
@@ -121,6 +123,37 @@ pub struct ReproArgs {
     /// Where to save the script [default: faultvet-repro.py or .js]
     #[arg(short = 'o', long)]
     pub out: Option<PathBuf>,
+}
+
+/// Needs docker and uv. Every candidate runs without a network, with the
+/// failing packages and, when given, the fixed ones. Nothing leaves this
+/// machine.
+#[derive(Debug, Args)]
+pub struct ShrinkArgs {
+    /// The Python file that crashes
+    #[arg(long, value_name = "PATH")]
+    pub file: PathBuf,
+    /// Its error log; by default the file is run once to get it
+    #[arg(long = "stderr-file", value_name = "PATH")]
+    pub stderr_file: Option<PathBuf>,
+    /// Project directory, used locally to look up package versions
+    #[arg(long)]
+    pub cwd: Option<PathBuf>,
+    /// Language of the file
+    #[arg(long, value_enum, default_value_t = Lang::Auto)]
+    pub lang: Lang,
+    /// Package that fails, with its exact version; repeat for more
+    #[arg(long = "with", value_name = "PACKAGE")]
+    pub packages: Vec<String>,
+    /// Version that works; the file must run clean with it
+    #[arg(long, value_name = "PACKAGE")]
+    pub fixed: Vec<String>,
+    /// Official python image [default: from the log, or python:3.12-slim]
+    #[arg(long)]
+    pub image: Option<String>,
+    /// Only check that the regression holds for the file; change nothing
+    #[arg(long)]
+    pub check: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
