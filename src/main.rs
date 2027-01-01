@@ -245,13 +245,24 @@ fn shrink(args: ShrinkArgs) -> Result<()> {
     };
     let plan = Arc::try_unwrap(plan).map_err(|_| anyhow::anyhow!("the reducer kept the plan"))?;
 
-    // 3. Tidy the blank lines the deletions left, and check it again.
-    let mut result = shrink::tidy(&reduced.text);
+    // 3. Scrub what is left, and check it again.
+    let mut scrubber = faultvet::scrub::Scrubber::from_env();
+    if let Some(cwd) = &args.cwd {
+        scrubber = scrubber.with_cwd(cwd);
+    }
+    let (scrubbed, stats) = scrubber.scrub(&reduced.text);
+    let mut result = shrink::tidy(&scrubbed);
     let mut verdict = runtime.block_on(shrink::check(&plan, lab.as_ref(), &result))?;
-    if verdict != Verdict::Holds {
-        // The reducer only ever keeps a file the oracle accepted.
-        result.clone_from(&reduced.text);
-        verdict = Verdict::Holds;
+    let clean = verdict == Verdict::Holds;
+    if !clean {
+        // Without the scrub, so the work is not lost; the report says so.
+        result = shrink::tidy(&reduced.text);
+        verdict = runtime.block_on(shrink::check(&plan, lab.as_ref(), &result))?;
+        if verdict != Verdict::Holds {
+            // The reducer only ever keeps a file the oracle accepted.
+            result.clone_from(&reduced.text);
+            verdict = Verdict::Holds;
+        }
     }
 
     // 4. Save and report.
@@ -261,9 +272,15 @@ fn shrink(args: ShrinkArgs) -> Result<()> {
         before: shrink::lines(&source),
         after: shrink::lines(&result),
         tried: reduced.tried,
+        scrubbed: stats.total(),
+        scrub_kept: clean,
+        leaks: shrink::leaks(&result).len(),
         verdict,
     };
     show(&shrink::report_text(&plan, &out, &report))?;
+    if !clean || report.leaks > 0 {
+        std::process::exit(1);
+    }
     Ok(())
 }
 

@@ -136,7 +136,8 @@ pub struct ShrinkArgs {
     /// Its error log; by default the file is run once to get it
     #[arg(long = "stderr-file", value_name = "PATH")]
     pub stderr_file: Option<PathBuf>,
-    /// Project directory, used locally to look up package versions
+    /// Project directory, used locally to look up package versions and
+    /// to scrub its paths
     #[arg(long)]
     pub cwd: Option<PathBuf>,
     /// Language of the file

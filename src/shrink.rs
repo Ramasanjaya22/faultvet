@@ -1,5 +1,5 @@
 //! `faultvet shrink`: cut a crashing file down to the few lines that still
-//! raise the same error.
+//! raise the same error, then scrub what is left.
 //!
 //! The reducer is `treereduce`, driven as a library. Whether a candidate is
 //! kept is never its call: [`check`] runs the candidate with the failing and
@@ -13,9 +13,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Result};
+use regex::Regex;
 use treereduce::{Check, Config, NodeTypes, Original};
 
 use crate::repro::{faked, same_error, Lab, Plan};
+use crate::scrub::is_entropy_secret;
 
 /// What one run of a candidate on both sides showed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,6 +271,21 @@ pub fn tidy(text: &str) -> String {
     out
 }
 
+// ------------------------------------------------------------- the leak check
+
+/// Tokens anywhere in `text`, not only after `key=`, that pass the
+/// scrubber's entropy gate. A file fit to share has none.
+pub fn leaks(text: &str) -> Vec<String> {
+    static TOKEN: std::sync::LazyLock<Regex> =
+        std::sync::LazyLock::new(|| Regex::new(r"[A-Za-z0-9_\-+/=.]{24,}").expect("valid"));
+    TOKEN
+        .find_iter(text)
+        .map(|m| m.as_str())
+        .filter(|token| is_entropy_secret(token))
+        .map(str::to_string)
+        .collect()
+}
+
 /// Lines, counted as `wc -l` does for a file that ends in a newline.
 pub fn lines(text: &str) -> usize {
     text.lines().count()
@@ -281,6 +298,11 @@ pub struct Report {
     pub before: usize,
     pub after: usize,
     pub tried: usize,
+    /// Values the scrubber replaced in the reduced file.
+    pub scrubbed: usize,
+    /// False when the scrubbed file stopped reproducing and was not used.
+    pub scrub_kept: bool,
+    pub leaks: usize,
     pub verdict: Verdict,
 }
 
@@ -305,11 +327,19 @@ pub fn check_text(plan: &Plan, file: &Path, verdict: Verdict) -> String {
 }
 
 pub fn report_text(plan: &Plan, file: &Path, report: &Report) -> String {
-    let headline = "faultvet shrink: the same error in fewer lines";
+    let scrub = if report.scrub_kept {
+        format!("{} values replaced, then checked again", report.scrubbed)
+    } else {
+        "NOT APPLIED: the scrubbed file stopped raising the error".to_string()
+    };
+    let headline = if report.scrub_kept && report.leaks == 0 {
+        "faultvet shrink: the same error in fewer lines"
+    } else {
+        "faultvet shrink: the same error, but read the file before you share it"
+    };
     format!(
         "{headline}\nerror    {}\nfile     {}\nlines    {} -> {}\nwith     {}\nin       {}\nfixed    {}\n\
-         tries    {} candidates run\n\n\
-         Nothing was scrubbed yet. Read the file before you share it.\n",
+         tries    {} candidates run\nscrub    {scrub}\nsecrets  {} over the entropy gate\n",
         plan.signature.core_message,
         file.display(),
         report.before,
@@ -318,6 +348,7 @@ pub fn report_text(plan: &Plan, file: &Path, report: &Report) -> String {
         plan.image,
         fixed_line(plan, report.verdict),
         report.tried,
+        report.leaks,
     )
 }
 
@@ -464,7 +495,12 @@ AttributeError: 'Series' object has no attribute 'iteritems'
     }
 
     #[test]
-    fn tidy_drops_blank_runs() {
+    fn leaks_are_counted_anywhere_in_the_file() {
+        assert_eq!(
+            leaks("x = f('ghp_Zq8Lr2Vt6Yw1Nc4Hb7Kd9Mf3Sj5Px0Qa')"),
+            ["ghp_Zq8Lr2Vt6Yw1Nc4Hb7Kd9Mf3Sj5Px0Qa"]
+        );
+        assert!(leaks("TA.KAMA(df, period=10)\nprint('configuration_manager_v2')").is_empty());
         assert_eq!(tidy("a\n\n\n\nb   \n\n"), "a\nb\n");
     }
 }
