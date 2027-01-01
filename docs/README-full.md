@@ -296,6 +296,36 @@ package, `--cwd <project>` finds its version and `--with` is not needed.
 scrubber does not know, are sent. Packages that need an install script or have no
 Linux wheel do not work. Read the script before sharing it.
 
+### `faultvet shrink` (experimental)
+
+Cuts a crashing Python file down to the lines that still raise the error, so the
+file itself can go into a public issue. Nothing leaves the machine unless
+`--model` is set.
+
+```bash
+faultvet shrink --file app.py --with pandas==2.2.0 --with finta==1.3 --fixed pandas==1.5.3 --check
+faultvet shrink --file app.py --with pandas==2.2.0 --with finta==1.3 --fixed pandas==1.5.3 -o repro.py
+```
+
+1. The file runs once in the `repro` sandbox to get its error. `--check` stops here
+   and says whether the regression holds: the same error with `--with`, and none
+   with `--fixed`.
+2. [treereduce](https://github.com/langston-barrett/treereduce) deletes and blanks
+   parts of the syntax tree. Each candidate runs in the sandbox, and faultvet keeps
+   it only when it still fails the same way and still runs clean once fixed.
+3. The result goes through faultvet's scrubber and is checked once more. The
+   report counts the tokens anywhere in the file that pass the entropy gate.
+4. With `--model`, a model is asked for a shorter file through the `repro` loop.
+   The sandbox keeps its answer only if the regression holds and the file is
+   shorter and still scrubbed. The model sees only the already-shrunk, scrubbed file.
+
+It needs Docker and `uv`. Every try costs one or two container runs, so a
+90-line file takes about ten minutes.
+
+**Limits:** Python only. The reducer only deletes, so a call chain through your
+own functions stays unless `--model` inlines it. Short secrets in strings the
+error needs are below the entropy gate; read the file before sharing it.
+
 ## MCP tool contract
 
 faultvet exposes one tool, to keep the schema in the agent's context small.
