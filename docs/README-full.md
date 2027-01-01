@@ -318,13 +318,26 @@ faultvet shrink --file app.py --with pandas==2.2.0 --with finta==1.3 --fixed pan
 4. With `--model`, a model is asked for a shorter file through the `repro` loop.
    The sandbox keeps its answer only if the regression holds and the file is
    shorter and still scrubbed. The model sees only the already-shrunk, scrubbed file.
+5. Every string and number literal left is swapped for a neutral one (`"a"`, `0`),
+   all places a value is written at once. A swap is kept only when the sandbox
+   still shows the same error type from the same library frame (the swapped value
+   itself may differ in the message) and, with `--fixed`, a clean run once fixed.
+   Passes repeat until no swap sticks. The report says how many literals were
+   masked and lists the ones the error needs ("load-bearing"): review those
+   before sharing. The headline only says the file is clean when the scrub, the
+   entropy gate and this pass all leave nothing.
+6. `--secret VALUE` or `--secrets-file PATH` (one value per line) names values
+   that must not be in the result. One that is left is swapped for its shape
+   (letters to `x`, digits to `0`) and checked in the sandbox; if the error needs
+   it, the run fails and names where it came from, never the whole value.
 
 It needs Docker and `uv`. Every try costs one or two container runs, so a
 90-line file takes about ten minutes.
 
 **Limits:** Python only. The reducer only deletes, so a call chain through your
-own functions stays unless `--model` inlines it. Short secrets in strings the
-error needs are below the entropy gate; read the file before sharing it.
+own functions stays unless `--model` inlines it. Only literals are masked: a
+private value in a name or a comment stays unless you name it with `--secret`.
+A load-bearing literal stays in the file; read the ones the report lists.
 
 ## MCP tool contract
 
