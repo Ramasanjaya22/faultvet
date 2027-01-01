@@ -127,7 +127,7 @@ pub struct ReproArgs {
 
 /// Needs docker and uv. Every candidate runs without a network, with the
 /// failing packages and, when given, the fixed ones. Nothing leaves this
-/// machine.
+/// machine unless --model is set.
 #[derive(Debug, Args)]
 pub struct ShrinkArgs {
     /// The Python file that crashes
@@ -152,6 +152,10 @@ pub struct ShrinkArgs {
     /// Official python image [default: from the log, or python:3.12-slim]
     #[arg(long)]
     pub image: Option<String>,
+    /// Also ask this model for a shorter file (FAULTVET_MODEL_URL or
+    /// NEBIUS_API_KEY); off by default
+    #[arg(long)]
+    pub model: Option<String>,
     /// Only check that the regression holds for the file; change nothing
     #[arg(long)]
     pub check: bool,

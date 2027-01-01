@@ -158,6 +158,11 @@ fn shrink(args: ShrinkArgs) -> Result<()> {
     if !args.check && out.exists() {
         anyhow::bail!("{} already exists; pass --out", out.display());
     }
+    let model = args
+        .model
+        .as_deref()
+        .map(repro::ChatModel::from_env)
+        .transpose()?;
     let say = |text: &str| {
         let _ = writeln!(io::stderr(), "faultvet: {text}");
     };
@@ -243,7 +248,8 @@ fn shrink(args: ShrinkArgs) -> Result<()> {
                 .map_err(io::Error::other)
         })?
     };
-    let plan = Arc::try_unwrap(plan).map_err(|_| anyhow::anyhow!("the reducer kept the plan"))?;
+    let mut plan =
+        Arc::try_unwrap(plan).map_err(|_| anyhow::anyhow!("the reducer kept the plan"))?;
 
     // 3. Scrub what is left, and check it again.
     let mut scrubber = faultvet::scrub::Scrubber::from_env();
@@ -265,7 +271,26 @@ fn shrink(args: ShrinkArgs) -> Result<()> {
         }
     }
 
-    // 4. Save and report.
+    // 4. Optionally, a model tries to cut more; the sandbox decides.
+    let mut tightened = None;
+    if let (Some(model), true) = (&model, clean) {
+        say(&format!(
+            "asking {} at {}",
+            args.model.as_deref().unwrap_or(""),
+            model.host()
+        ));
+        let answer = runtime.block_on(shrink::tighten(&mut plan, model, lab.as_ref(), &result))?;
+        if let Some(shorter) = answer {
+            let (scrubbed, _) = scrubber.scrub(&shorter);
+            let scrubbed = shrink::tidy(&scrubbed);
+            if runtime.block_on(shrink::check(&plan, lab.as_ref(), &scrubbed))? == Verdict::Holds {
+                tightened = Some(shrink::lines(&result));
+                result = scrubbed;
+            }
+        }
+    }
+
+    // 5. Save and report.
     faultvet::run::save(&out, result.as_bytes())
         .with_context(|| format!("saving {}", out.display()))?;
     let report = shrink::Report {
@@ -275,6 +300,8 @@ fn shrink(args: ShrinkArgs) -> Result<()> {
         scrubbed: stats.total(),
         scrub_kept: clean,
         leaks: shrink::leaks(&result).len(),
+        tightened,
+        model: model.is_some() && clean,
         verdict,
     };
     show(&shrink::report_text(&plan, &out, &report))?;

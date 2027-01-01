@@ -16,7 +16,7 @@ use anyhow::{anyhow, Result};
 use regex::Regex;
 use treereduce::{Check, Config, NodeTypes, Original};
 
-use crate::repro::{faked, same_error, Lab, Plan};
+use crate::repro::{faked, same_error, search, Fixed, Lab, Model, Plan};
 use crate::scrub::is_entropy_secret;
 
 /// What one run of a candidate on both sides showed.
@@ -291,6 +291,45 @@ pub fn lines(text: &str) -> usize {
     text.lines().count()
 }
 
+// ------------------------------------------------------------------ the model
+
+/// Asks the model for a shorter file through `repro`'s loop. An answer counts
+/// only when the oracle says the regression holds, it is shorter, and it is
+/// clean: anything else leaves `script` as it was.
+pub async fn tighten(
+    plan: &mut Plan,
+    model: &dyn Model,
+    lab: &dyn Lab,
+    script: &str,
+) -> Result<Option<String>> {
+    let saved = std::mem::take(&mut plan.prompt);
+    plan.prompt = format!(
+        "This {} script raises an error from inside a library. Make it shorter: \
+         remove every line, argument and value the error does not need. Keep the \
+         same error from inside the library. Do not raise or print the error \
+         yourself and do not check versions. No network.\nReply with one code \
+         block only.\n\n```\n{}```",
+        if plan.runtime == crate::repro::Runtime::Python {
+            "Python"
+        } else {
+            "Node.js"
+        },
+        script
+    );
+    let found = search(plan, model, lab).await;
+    plan.prompt = saved;
+    let Some(found) = found? else {
+        return Ok(None);
+    };
+    let candidate = tidy(&found.script);
+    let fixed_ok = plan.fixed.is_none() || found.fixed == Fixed::RunsClean;
+    if !fixed_ok || candidate.len() >= script.len() || !leaks(&candidate).is_empty() {
+        return Ok(None);
+    }
+    // `search` already ran it; once more through the oracle, as the rule.
+    Ok((check(plan, lab, &candidate).await? == Verdict::Holds).then_some(candidate))
+}
+
 // ------------------------------------------------------------------ the report
 
 #[derive(Debug)]
@@ -303,6 +342,9 @@ pub struct Report {
     /// False when the scrubbed file stopped reproducing and was not used.
     pub scrub_kept: bool,
     pub leaks: usize,
+    /// Lines before the model's shorter answer was kept.
+    pub tightened: Option<usize>,
+    pub model: bool,
     pub verdict: Verdict,
 }
 
@@ -332,6 +374,14 @@ pub fn report_text(plan: &Plan, file: &Path, report: &Report) -> String {
     } else {
         "NOT APPLIED: the scrubbed file stopped raising the error".to_string()
     };
+    let model = match (report.model, report.tightened) {
+        (false, _) => "not used, pass --model to try a shorter file".to_string(),
+        (true, None) => "no shorter answer passed the sandbox".to_string(),
+        (true, Some(from)) => format!(
+            "cut {from} lines to {}, checked in the sandbox",
+            report.after
+        ),
+    };
     let headline = if report.scrub_kept && report.leaks == 0 {
         "faultvet shrink: the same error in fewer lines"
     } else {
@@ -339,7 +389,7 @@ pub fn report_text(plan: &Plan, file: &Path, report: &Report) -> String {
     };
     format!(
         "{headline}\nerror    {}\nfile     {}\nlines    {} -> {}\nwith     {}\nin       {}\nfixed    {}\n\
-         tries    {} candidates run\nscrub    {scrub}\nsecrets  {} over the entropy gate\n",
+         tries    {} candidates run\nscrub    {scrub}\nsecrets  {} over the entropy gate\nmodel    {model}\n",
         plan.signature.core_message,
         file.display(),
         report.before,
@@ -357,6 +407,7 @@ mod tests {
     use std::sync::Mutex;
 
     use async_trait::async_trait;
+    use serde_json::Value;
 
     use super::*;
     use crate::repro::{plan, Options, Outcome};
@@ -502,5 +553,45 @@ AttributeError: 'Series' object has no attribute 'iteritems'
         );
         assert!(leaks("TA.KAMA(df, period=10)\nprint('configuration_manager_v2')").is_empty());
         assert_eq!(tidy("a\n\n\n\nb   \n\n"), "a\nb\n");
+    }
+
+    struct Answers(Mutex<Vec<&'static str>>);
+    #[async_trait]
+    impl Model for Answers {
+        async fn ask(&self, _: &[Value]) -> Result<String> {
+            Ok(format!(
+                "```python\n{}\n```",
+                self.0.lock().unwrap().remove(0)
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn the_model_only_wins_when_the_oracle_agrees() {
+        let mut plan = the_plan(true);
+        let prompt = plan.prompt.clone();
+        let lab = Fake(Mutex::default());
+        let long = "import pandas as pd\nfrom finta import TA\ndf = pd.DataFrame()\nTA.KAMA(df, period=10)\n";
+        // Shorter but the error is gone, then shorter and fails when fixed:
+        // neither is kept.
+        let model = Answers(Mutex::new(vec!["TA.SMA(df)"; crate::repro::MAX_TRIES]));
+        assert_eq!(tighten(&mut plan, &model, &lab, long).await.unwrap(), None);
+        let model = Answers(Mutex::new(vec!["TA.KAMA(df) # always"]));
+        assert_eq!(tighten(&mut plan, &model, &lab, long).await.unwrap(), None);
+        // Longer is not kept either.
+        let model = Answers(Mutex::new(vec![
+            "import pandas as pd\nfrom finta import TA\n# a long comment that adds bytes\ndf = pd.DataFrame()\nTA.KAMA(df, period=10)",
+        ]));
+        assert_eq!(tighten(&mut plan, &model, &lab, long).await.unwrap(), None);
+        let model = Answers(Mutex::new(vec!["from finta import TA\nTA.KAMA(df)"]));
+        assert_eq!(
+            tighten(&mut plan, &model, &lab, long)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("from finta import TA\nTA.KAMA(df)\n")
+        );
+        // The plan is left as it was.
+        assert_eq!(plan.prompt, prompt);
     }
 }
