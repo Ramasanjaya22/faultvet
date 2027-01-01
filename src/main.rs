@@ -139,6 +139,7 @@ fn reproduce(args: ReproArgs) -> Result<()> {
 fn shrink(args: ShrinkArgs) -> Result<()> {
     use faultvet::repro::{Docker, Runtime};
     use faultvet::shrink::{self, Verdict};
+    use std::sync::Arc;
 
     let python = matches!(args.lang, faultvet::cli::Lang::Python)
         || args.file.extension().is_some_and(|e| e == "py");
@@ -149,6 +150,13 @@ fn shrink(args: ShrinkArgs) -> Result<()> {
         .with_context(|| format!("reading {}", args.file.display()))?;
     if source.len() > capture::MAX_INPUT_BYTES {
         anyhow::bail!("{} is larger than 256 KB", args.file.display());
+    }
+    let out = args
+        .out
+        .clone()
+        .unwrap_or_else(|| "faultvet-shrink.py".into());
+    if !args.check && out.exists() {
+        anyhow::bail!("{} already exists; pass --out", out.display());
     }
     let say = |text: &str| {
         let _ = writeln!(io::stderr(), "faultvet: {text}");
@@ -201,11 +209,61 @@ fn shrink(args: ShrinkArgs) -> Result<()> {
     })?;
     plan.frame = plan.frame.take().filter(|frame| lab.has(frame));
     let first = runtime.block_on(shrink::check(&plan, &lab, &source))?;
-    // Shrinking comes next; for now this only checks, as with --check.
-    show(&shrink::check_text(&plan, &args.file, first))?;
-    if first != Verdict::Holds {
-        std::process::exit(1);
+    if args.check || first != Verdict::Holds {
+        show(&shrink::check_text(&plan, &args.file, first))?;
+        if first != Verdict::Holds {
+            std::process::exit(1);
+        }
+        return Ok(());
     }
+
+    // 2. Reduce, each candidate judged by the sandbox.
+    say(&format!(
+        "shrinking {} lines; every try runs in {}",
+        shrink::lines(&source),
+        plan.image
+    ));
+    let plan = Arc::new(plan);
+    let lab = Arc::new(lab);
+    let reduced = {
+        let (plan, lab, handle) = (plan.clone(), lab.clone(), runtime.handle().clone());
+        let runs = std::sync::atomic::AtomicUsize::new(0);
+        shrink::reduce(&source, move |candidate| {
+            let done = runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if done % 25 == 0 {
+                let _ = writeln!(
+                    io::stderr(),
+                    "faultvet: {done} tries, now at {} lines",
+                    shrink::lines(&shrink::tidy(candidate))
+                );
+            }
+            handle
+                .block_on(shrink::check(&plan, lab.as_ref(), candidate))
+                .map(|verdict| verdict == Verdict::Holds)
+                .map_err(io::Error::other)
+        })?
+    };
+    let plan = Arc::try_unwrap(plan).map_err(|_| anyhow::anyhow!("the reducer kept the plan"))?;
+
+    // 3. Tidy the blank lines the deletions left, and check it again.
+    let mut result = shrink::tidy(&reduced.text);
+    let mut verdict = runtime.block_on(shrink::check(&plan, lab.as_ref(), &result))?;
+    if verdict != Verdict::Holds {
+        // The reducer only ever keeps a file the oracle accepted.
+        result.clone_from(&reduced.text);
+        verdict = Verdict::Holds;
+    }
+
+    // 4. Save and report.
+    faultvet::run::save(&out, result.as_bytes())
+        .with_context(|| format!("saving {}", out.display()))?;
+    let report = shrink::Report {
+        before: shrink::lines(&source),
+        after: shrink::lines(&result),
+        tried: reduced.tried,
+        verdict,
+    };
+    show(&shrink::report_text(&plan, &out, &report))?;
     Ok(())
 }
 

@@ -1,13 +1,19 @@
-//! `faultvet shrink`: the oracle that decides whether a crashing file still
-//! shows the regression.
+//! `faultvet shrink`: cut a crashing file down to the few lines that still
+//! raise the same error.
 //!
-//! [`check`] runs a file with the failing and the fixed packages through the
-//! same [`Lab`] as `repro`. A file counts when it fails the way the original
-//! did, and runs clean once fixed.
+//! The reducer is `treereduce`, driven as a library. Whether a candidate is
+//! kept is never its call: [`check`] runs the candidate with the failing and
+//! the fixed packages through the same [`Lab`] as `repro`, and only a file
+//! that fails the way the original did, and runs clean once fixed, survives.
 
+use std::collections::HashMap;
+use std::fmt;
+use std::io;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
+use treereduce::{Check, Config, NodeTypes, Original};
 
 use crate::repro::{faked, same_error, Lab, Plan};
 
@@ -56,7 +62,227 @@ pub async fn check(plan: &Plan, lab: &dyn Lab, script: &str) -> Result<Verdict> 
     })
 }
 
+// ----------------------------------------------------------------- the reducer
+
+type Predicate = dyn Fn(&str) -> io::Result<bool> + Send + Sync;
+
+/// A `treereduce` check that calls Rust instead of a command. Answers are
+/// remembered, since the reducer proposes some candidates more than once.
+#[derive(Clone)]
+struct Oracle {
+    interesting: Arc<Predicate>,
+    seen: Arc<Mutex<HashMap<String, bool>>>,
+    tried: Arc<Mutex<usize>>,
+    /// The reducer drops errors from its threads, so the first one is kept
+    /// here, and nothing more is run after it.
+    failed: Arc<Mutex<Option<String>>>,
+}
+
+impl fmt::Debug for Oracle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Oracle")
+    }
+}
+
+impl Check for Oracle {
+    /// The candidate; it is judged in [`Check::wait`], the only call the
+    /// reducer makes after `start`.
+    type State = String;
+
+    fn start(&self, stdin: &[u8]) -> io::Result<String> {
+        Ok(String::from_utf8_lossy(stdin).into_owned())
+    }
+
+    fn cancel(&self, _: String) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn try_wait(&self, state: &mut String) -> io::Result<Option<bool>> {
+        self.judge(state).map(Some)
+    }
+
+    fn wait(&self, state: String) -> io::Result<bool> {
+        self.judge(&state)
+    }
+}
+
+impl Oracle {
+    /// Judges the candidate as [`commas`] leaves it, which is also what
+    /// [`reduce`] returns.
+    fn judge(&self, candidate: &str) -> io::Result<bool> {
+        if self.lock(&self.failed).is_some() {
+            return Ok(false);
+        }
+        let candidate = commas(candidate);
+        if let Some(&known) = self.lock_seen().get(&candidate) {
+            return Ok(known);
+        }
+        let answer = (self.interesting)(&candidate).inspect_err(|e| {
+            *self.lock(&self.failed) = Some(e.to_string());
+        })?;
+        *self.lock(&self.tried) += 1;
+        self.lock_seen().insert(candidate, answer);
+        Ok(answer)
+    }
+
+    fn lock_seen(&self) -> std::sync::MutexGuard<'_, HashMap<String, bool>> {
+        self.lock(&self.seen)
+    }
+
+    fn lock<'a, T>(&self, mutex: &'a Mutex<T>) -> std::sync::MutexGuard<'a, T> {
+        mutex.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[derive(Debug)]
+pub struct Reduced {
+    pub text: String,
+    /// Distinct candidates the predicate judged.
+    pub tried: usize,
+}
+
+/// Python's grammar with the placeholders from treereduce's own Python
+/// binary, plus an empty string, so text the error does not need goes even
+/// when the statement around it stays.
+fn python() -> (
+    tree_sitter::Language,
+    HashMap<&'static str, &'static [&'static str]>,
+) {
+    let replacements = HashMap::from([
+        ("expression_statement", &["pass"][..]),
+        ("block", &["pass"][..]),
+        ("string", &["\"\""][..]),
+    ]);
+    (tree_sitter_python::LANGUAGE.into(), replacements)
+}
+
+const MAX_PASSES: usize = 10;
+
+/// Reduces a Python file until no single edit keeps `interesting` true. The
+/// predicate is called on one thread at a time; an error from it stops the
+/// reduction, so a broken sandbox never passes for an uninteresting file.
+pub fn reduce(
+    source: &str,
+    interesting: impl Fn(&str) -> io::Result<bool> + Send + Sync + 'static,
+) -> Result<Reduced> {
+    let (language, replacements) = python();
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&language)?;
+    let tree = parser
+        .parse(source, None)
+        .ok_or_else(|| anyhow!("could not parse the file as Python"))?;
+    let node_types = NodeTypes::new(tree_sitter_python::NODE_TYPES)?;
+    let oracle = Oracle {
+        interesting: Arc::new(interesting),
+        seen: Arc::default(),
+        tried: Arc::default(),
+        failed: Arc::default(),
+    };
+    let config = Config {
+        check: oracle.clone(),
+        delete_non_optional: false,
+        jobs: 1,
+        min_reduction: 2,
+        replacements,
+    };
+    let mut reduced = Original::new(tree, source.as_bytes().to_vec());
+    // Until a pass makes the file no smaller. The reducer's own stop, a pass
+    // without edits, never comes: putting `pass` where `pass` is counts as one.
+    for _ in 0..MAX_PASSES {
+        let before = reduced.text.len();
+        (reduced, _) = treereduce::treereduce_multi_pass(
+            language.clone(),
+            &node_types,
+            reduced,
+            &config,
+            Some(1),
+        )
+        .map_err(|e| anyhow!("{e}"))?;
+        if reduced.text.len() >= before || oracle.lock(&oracle.failed).is_some() {
+            break;
+        }
+    }
+    if let Some(error) = oracle.lock(&oracle.failed).take() {
+        return Err(anyhow!("{error}"));
+    }
+    let tried = *oracle.lock(&oracle.tried);
+    Ok(Reduced {
+        text: commas(&String::from_utf8_lossy(&reduced.text)),
+        tried,
+    })
+}
+
+/// treereduce deletes an item of a list, a call or a dict and leaves its
+/// comma, and `[a, , b]` does not parse, so no item could ever go. This drops
+/// each comma token that follows an opening bracket or another comma. Tokens,
+/// not text: a comma inside a string is never touched.
+fn commas(source: &str) -> String {
+    let mut parser = tree_sitter::Parser::new();
+    let tree = parser
+        .set_language(&tree_sitter_python::LANGUAGE.into())
+        .ok()
+        .and_then(|()| parser.parse(source, None));
+    let Some(tree) = tree else {
+        return source.to_string();
+    };
+    let mut drop = Vec::new();
+    let mut previous = "";
+    let mut cursor = tree.walk();
+    'walk: loop {
+        let node = cursor.node();
+        if node.child_count() == 0 && node.kind() != "comment" {
+            if node.kind() == "," && matches!(previous, "," | "(" | "[" | "{") {
+                drop.push(node.byte_range());
+            }
+            previous = node.kind();
+        }
+        if cursor.goto_first_child() || cursor.goto_next_sibling() {
+            continue;
+        }
+        while cursor.goto_parent() {
+            if cursor.goto_next_sibling() {
+                continue 'walk;
+            }
+        }
+        break;
+    }
+    let mut out = source.to_string();
+    for range in drop.into_iter().rev() {
+        out.replace_range(range, "");
+    }
+    out
+}
+
+/// Deleting a statement leaves its line behind: drop blank lines and
+/// trailing whitespace. A blank line inside a string is text, so whatever is
+/// tidied must be checked again.
+pub fn tidy(text: &str) -> String {
+    let mut out: String = text
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    if out.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
+/// Lines, counted as `wc -l` does for a file that ends in a newline.
+pub fn lines(text: &str) -> usize {
+    text.lines().count()
+}
+
 // ------------------------------------------------------------------ the report
+
+#[derive(Debug)]
+pub struct Report {
+    pub before: usize,
+    pub after: usize,
+    pub tried: usize,
+    pub verdict: Verdict,
+}
 
 fn fixed_line(plan: &Plan, verdict: Verdict) -> String {
     match (&plan.fixed, verdict) {
@@ -75,6 +301,23 @@ pub fn check_text(plan: &Plan, file: &Path, verdict: Verdict) -> String {
         plan.packages.join(" "),
         plan.image,
         fixed_line(plan, verdict),
+    )
+}
+
+pub fn report_text(plan: &Plan, file: &Path, report: &Report) -> String {
+    let headline = "faultvet shrink: the same error in fewer lines";
+    format!(
+        "{headline}\nerror    {}\nfile     {}\nlines    {} -> {}\nwith     {}\nin       {}\nfixed    {}\n\
+         tries    {} candidates run\n\n\
+         Nothing was scrubbed yet. Read the file before you share it.\n",
+        plan.signature.core_message,
+        file.display(),
+        report.before,
+        report.after,
+        plan.packages.join(" "),
+        plan.image,
+        fixed_line(plan, report.verdict),
+        report.tried,
     )
 }
 
@@ -157,5 +400,71 @@ AttributeError: 'Series' object has no attribute 'iteritems'
             check(&plan, &lab, "TA.KAMA(df) # always").await.unwrap(),
             Verdict::Holds
         );
+    }
+
+    #[test]
+    fn the_reducer_keeps_only_what_the_predicate_needs() {
+        let source = "import os\nTOKEN = \"FAKE_TOKEN_1234567890abcd\"\n\ndef helper(a, b):\n    print(a)\n    return a + b\n\nrows = [1, 2, 3, 4]\nhelper(1, 2)\nboom(rows[0])\n";
+        let reduced = reduce(
+            source,
+            |c| Ok(c.contains("boom(") && c.contains("rows = [")),
+        )
+        .unwrap();
+        assert!(reduced.text.contains("boom("), "{}", reduced.text);
+        assert!(!reduced.text.contains("FAKE_TOKEN"), "{}", reduced.text);
+        assert!(!reduced.text.contains("helper"), "{}", reduced.text);
+        let kept = reduced.text.lines().filter(|l| !l.trim().is_empty());
+        assert_eq!(kept.count(), 2, "{}", reduced.text);
+        assert!(reduced.tried > 0);
+    }
+
+    #[test]
+    fn items_can_go_without_their_commas() {
+        assert_eq!(
+            commas("f(, a, , b)\nx = [\n    ,\n    {, 'k': 1, },\n]\ns = ', ,'\n"),
+            "f( a,  b)\nx = [\n    \n    { 'k': 1, },\n]\ns = ', ,'\n"
+        );
+        // Rows of data go when the error does not need them.
+        let rows: String = (0..20)
+            .map(|i| format!("    {{\"close\": {i}.5, \"v\": 1}},\n"))
+            .collect();
+        let source = format!("rows = [\n{rows}]\nboom(rows)\n");
+        let reduced = reduce(&source, |c| {
+            let parses = !tree_sitter_parse_error(c);
+            Ok(parses && c.contains("boom(rows)") && c.contains("\"close\""))
+        })
+        .unwrap();
+        assert!(
+            reduced.text.matches("close").count() == 1,
+            "{}",
+            reduced.text
+        );
+        assert!(!tree_sitter_parse_error(&reduced.text), "{}", reduced.text);
+    }
+
+    fn tree_sitter_parse_error(source: &str) -> bool {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_python::LANGUAGE.into())
+            .unwrap();
+        parser.parse(source, None).unwrap().root_node().has_error()
+    }
+
+    #[test]
+    fn a_pass_that_changes_nothing_ends_it() {
+        let source = "class Config:\n    pass\n\nboom(\"\")\n";
+        let reduced = reduce(source, |c| Ok(c.contains("boom("))).unwrap();
+        assert_eq!(tidy(&reduced.text), "boom()\n");
+    }
+
+    #[test]
+    fn a_failing_sandbox_stops_the_reduction() {
+        let error = reduce("a = 1\nb = 2\n", |_| Err(io::Error::other("docker died"))).unwrap_err();
+        assert!(error.to_string().contains("docker died"), "{error}");
+    }
+
+    #[test]
+    fn tidy_drops_blank_runs() {
+        assert_eq!(tidy("a\n\n\n\nb   \n\n"), "a\nb\n");
     }
 }

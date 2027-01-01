@@ -25,6 +25,10 @@ terminal_size = "0.4.4"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "process", "time"] }
 toml = "1"
+# `shrink`: syntax-aware delta debugging of Python files.
+tree-sitter = "0.25"
+tree-sitter-python = "0.25"
+treereduce = "0.4.1"
 
 # `run` outlives Ctrl-C and SIGTERM long enough to save the log.
 [target.'cfg(unix)'.dependencies]

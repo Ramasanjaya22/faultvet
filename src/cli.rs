@@ -26,7 +26,7 @@ pub enum Command {
     Diagnose(DiagnoseArgs),
     /// Experimental: write a script that raises the same error with invented data
     Repro(ReproArgs),
-    /// Experimental: check that a crashing Python file fails only with the broken version
+    /// Experimental: cut a crashing Python file down to the lines that still raise the error
     Shrink(ShrinkArgs),
     /// Print the bundled Agent Skill to stdout
     PrintSkill,
@@ -145,7 +145,7 @@ pub struct ShrinkArgs {
     /// Package that fails, with its exact version; repeat for more
     #[arg(long = "with", value_name = "PACKAGE")]
     pub packages: Vec<String>,
-    /// Version that works; the file must run clean with it
+    /// Version that works; every kept candidate must run clean with it
     #[arg(long, value_name = "PACKAGE")]
     pub fixed: Vec<String>,
     /// Official python image [default: from the log, or python:3.12-slim]
@@ -154,6 +154,9 @@ pub struct ShrinkArgs {
     /// Only check that the regression holds for the file; change nothing
     #[arg(long)]
     pub check: bool,
+    /// Where to save the result [default: faultvet-shrink.py]
+    #[arg(short = 'o', long)]
+    pub out: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
