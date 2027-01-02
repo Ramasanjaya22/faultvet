@@ -216,7 +216,8 @@ specific data, files or a running server to fail.
 
 This is a small test: one run per cell, so a gap of one or two cases means
 nothing, and models may already know the famous errors. One GLM failure was a
-timeout. It is **not a faultvet command yet**.
+timeout. `faultvet repro` is an early version of this:
+[how to run it](docs/README-full.md#faultvet-repro-experimental).
 [Every case, script and known limit](bench/repro/BENCHMARK.md).
 
 ## More

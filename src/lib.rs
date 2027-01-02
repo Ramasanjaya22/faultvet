@@ -14,6 +14,8 @@ pub mod mcp;
 pub mod output;
 pub mod paint;
 pub mod pipeline;
+pub mod repro;
 pub mod run;
 pub mod scrub;
 pub mod search;
+pub mod shrink;

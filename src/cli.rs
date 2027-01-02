@@ -24,6 +24,10 @@ pub enum Command {
     Mcp,
     /// Diagnose stderr read from stdin (last 256 KB)
     Diagnose(DiagnoseArgs),
+    /// Experimental: write a script that raises the same error with invented data
+    Repro(ReproArgs),
+    /// Experimental: cut a crashing Python file down to the lines that still raise the error
+    Shrink(ShrinkArgs),
     /// Print the bundled Agent Skill to stdout
     PrintSkill,
     /// Print an MCP config snippet for this executable to stdout
@@ -86,6 +90,87 @@ pub struct DiagnoseArgs {
     /// of the adaptive 1->2 default.
     #[arg(long)]
     pub deep: bool,
+}
+
+/// Needs docker, uv for Python or npm for Node, and a model endpoint
+/// (NEBIUS_API_KEY, or FAULTVET_MODEL_URL for another one).
+#[derive(Debug, Args)]
+pub struct ReproArgs {
+    /// Print the exact prompt; make no network calls
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Read the log from a file (last 256 KB) instead of stdin
+    #[arg(long = "stderr-file", value_name = "PATH")]
+    pub stderr_file: Option<PathBuf>,
+    /// Project directory, used locally to look up package versions
+    #[arg(long)]
+    pub cwd: Option<PathBuf>,
+    /// Language of the log
+    #[arg(long, value_enum, default_value_t = Lang::Auto)]
+    pub lang: Lang,
+    /// Package that fails, with its exact version; repeat for more
+    #[arg(long = "with", value_name = "PACKAGE")]
+    pub packages: Vec<String>,
+    /// Version that works; the script must run clean with it
+    #[arg(long, value_name = "PACKAGE")]
+    pub fixed: Vec<String>,
+    /// Official python or node image [default: from the log]
+    #[arg(long)]
+    pub image: Option<String>,
+    /// Model that writes the script
+    #[arg(long, default_value = crate::repro::DEFAULT_MODEL)]
+    pub model: String,
+    /// Where to save the script [default: faultvet-repro.py or .js]
+    #[arg(short = 'o', long)]
+    pub out: Option<PathBuf>,
+}
+
+/// Needs docker and uv. Every candidate runs without a network, with the
+/// failing packages and, when given, the fixed ones. Nothing leaves this
+/// machine unless --model is set.
+#[derive(Debug, Args)]
+pub struct ShrinkArgs {
+    /// The Python file that crashes
+    #[arg(long, value_name = "PATH")]
+    pub file: PathBuf,
+    /// Its error log; by default the file is run once to get it
+    #[arg(long = "stderr-file", value_name = "PATH")]
+    pub stderr_file: Option<PathBuf>,
+    /// Project directory, used locally to look up package versions and
+    /// to scrub its paths
+    #[arg(long)]
+    pub cwd: Option<PathBuf>,
+    /// Language of the file
+    #[arg(long, value_enum, default_value_t = Lang::Auto)]
+    pub lang: Lang,
+    /// Package that fails, with its exact version; repeat for more
+    #[arg(long = "with", value_name = "PACKAGE")]
+    pub packages: Vec<String>,
+    /// Version that works; every kept candidate must run clean with it
+    #[arg(long, value_name = "PACKAGE")]
+    pub fixed: Vec<String>,
+    /// Official python image [default: from the log, or python:3.12-slim]
+    #[arg(long)]
+    pub image: Option<String>,
+    /// Also ask this model for a shorter file (FAULTVET_MODEL_URL or
+    /// NEBIUS_API_KEY); off by default
+    #[arg(long)]
+    pub model: Option<String>,
+    /// A private value that must not be in the result; it fails the run if
+    /// the error needs it. Repeat for more. It lands in your shell history,
+    /// so prefer --secrets-file
+    #[arg(long = "secret", value_name = "VALUE")]
+    pub secrets: Vec<String>,
+    /// A file of private values, one per line, that must not be in the
+    /// result (blank lines and lines starting with # are skipped)
+    #[arg(long = "secrets-file", value_name = "PATH")]
+    pub secrets_file: Option<PathBuf>,
+    /// Only check that the regression holds for the file; change nothing
+    #[arg(long)]
+    pub check: bool,
+    /// Where to save the result [default: faultvet-shrink.py]
+    #[arg(short = 'o', long)]
+    pub out: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

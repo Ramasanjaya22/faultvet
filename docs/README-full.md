@@ -267,6 +267,78 @@ always|never` overrides that.
 `diagnose` options: `--stderr-file <path>` or stdin, `--dry-run`, `--lang auto|ts|python`,
 `--cwd <path>`, `--deep`, `--max-tokens <n>` (default 1200, at least 200), `--json`.
 
+### `faultvet repro` (experimental)
+
+Turns a private crash log into a small script that raises the same error with
+invented data, so it can go into a public issue.
+
+```bash
+faultvet repro --stderr-file .faultvet-last.log --with numpy==2.0.0 --dry-run
+faultvet repro --stderr-file .faultvet-last.log --with numpy==2.0.0 --fixed numpy==1.26.4
+```
+
+1. The log is scrubbed, then cut down to error lines, library frames and the
+   runtime version. Application code and program output are dropped. `--dry-run`
+   prints the exact prompt and sends nothing.
+2. A model writes a script. The default is Nemotron 3.5 Super VL on Nebius Token
+   Factory with `NEBIUS_API_KEY`. `FAULTVET_MODEL_URL` (and `FAULTVET_MODEL_KEY`)
+   point to any other OpenAI-compatible endpoint; the Nebius key is never sent there.
+3. The script runs in a Docker container with no network and exact package versions.
+   Packages are downloaded outside it without running their install scripts.
+4. faultvet, not the model, compares the error type, message and library file with
+   the log. It asks again up to five times, then gives up and saves nothing.
+5. With `--fixed`, the script must also run clean on the version that works.
+
+It needs Docker, plus `uv` for Python or `npm` for Node. If the log names the
+package, `--cwd <project>` finds its version and `--with` is not needed.
+
+**Limits:** values inside the error message itself, such as a number or a name the
+scrubber does not know, are sent. Packages that need an install script or have no
+Linux wheel do not work. Read the script before sharing it.
+
+### `faultvet shrink` (experimental)
+
+Cuts a crashing Python file down to the lines that still raise the error, so the
+file itself can go into a public issue. Nothing leaves the machine unless
+`--model` is set.
+
+```bash
+faultvet shrink --file app.py --with pandas==2.2.0 --with finta==1.3 --fixed pandas==1.5.3 --check
+faultvet shrink --file app.py --with pandas==2.2.0 --with finta==1.3 --fixed pandas==1.5.3 -o repro.py
+```
+
+1. The file runs once in the `repro` sandbox to get its error. `--check` stops here
+   and says whether the regression holds: the same error with `--with`, and none
+   with `--fixed`.
+2. [treereduce](https://github.com/langston-barrett/treereduce) deletes and blanks
+   parts of the syntax tree. Each candidate runs in the sandbox, and faultvet keeps
+   it only when it still fails the same way and still runs clean once fixed.
+3. The result goes through faultvet's scrubber and is checked once more. The
+   report counts the tokens anywhere in the file that pass the entropy gate.
+4. With `--model`, a model is asked for a shorter file through the `repro` loop.
+   The sandbox keeps its answer only if the regression holds and the file is
+   shorter and still scrubbed. The model sees only the already-shrunk, scrubbed file.
+5. Every string and number literal left is swapped for a neutral one (`"a"`, `0`),
+   all places a value is written at once. A swap is kept only when the sandbox
+   still shows the same error type from the same library frame (the swapped value
+   itself may differ in the message) and, with `--fixed`, a clean run once fixed.
+   Passes repeat until no swap sticks. The report says how many literals were
+   masked and lists the ones the error needs ("load-bearing"): review those
+   before sharing. The headline only says the file is clean when the scrub, the
+   entropy gate and this pass all leave nothing.
+6. `--secret VALUE` or `--secrets-file PATH` (one value per line) names values
+   that must not be in the result. One that is left is swapped for its shape
+   (letters to `x`, digits to `0`) and checked in the sandbox; if the error needs
+   it, the run fails and names where it came from, never the whole value.
+
+It needs Docker and `uv`. Every try costs one or two container runs, so a
+90-line file takes about ten minutes.
+
+**Limits:** Python only. The reducer only deletes, so a call chain through your
+own functions stays unless `--model` inlines it. Only literals are masked: a
+private value in a name or a comment stays unless you name it with `--secret`.
+A load-bearing literal stays in the file; read the ones the report lists.
+
 ## MCP tool contract
 
 faultvet exposes one tool, to keep the schema in the agent's context small.
